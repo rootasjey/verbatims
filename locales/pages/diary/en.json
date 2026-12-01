@@ -31,7 +31,7 @@
   "desc_settings": "Account preferences",
   "link_about": "About",
   "desc_about": "Learn more about Verbatims",
-  "version": "v{{ version }}",
+  "version": "v{version}",
   "desktop_title": "Diary is for moments on the go",
   "desktop_desc": "Your personal diary is designed for quick check-ins, on-the-go inspiration, and getting back to what matters — the quotes that move you.",
   "desktop_button": "Go to Dashboard"
