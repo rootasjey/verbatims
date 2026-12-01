@@ -39,62 +39,94 @@
         </div>
       </div>
       <!-- Mobile search -->
-      <div class="md:hidden mt-4 space-y-2">
+      <div class="md:hidden mt-4 flex items-center gap-2">
         <input
           v-model="searchQuery"
           type="text"
           :placeholder="$t('search_placeholder_mobile') as string"
-          class="w-full font-sans text-sm bg-transparent border-b border-gray-300 dark:border-gray-600 px-2 py-1.5 text-gray-700 dark:text-gray-300 placeholder-gray-400 dark:placeholder-gray-500 focus:outline-none focus:border-gray-500 dark:focus:border-gray-400"
+          class="min-w-0 flex-1 rounded-md border border-[#d2cfc6] bg-white px-3 py-2.5 font-sans text-sm text-gray-700 placeholder-gray-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 dark:border-white/15 dark:bg-white/[0.06] dark:text-gray-300 dark:placeholder-gray-500 dark:focus-visible:ring-gray-400"
         />
-        <div class="flex flex-wrap items-center gap-2">
-          <NCombobox
-            v-model="selectedSort"
-            :items="sortOptions"
-            by="value"
-            :_combobox-list="{
-              class: 'min-w-[200px]',
-            }"
-            :_combobox-trigger="{
-              btn: 'outline-gray',
-              size: 'xs',
-              trailing: 'i-lucide-chevron-down',
-              class: 'gap-1 px-2 text-xs leading-normal font-normal w-fit min-w-0 rounded-md border-[#d2cfc6] bg-[#f0efe9] dark:border-white/15 dark:bg-white/[0.06]',
-            }"
-          >
-            <template #trigger="{ modelValue }">
-              <span class="text-xs leading-none">{{ sortOptions.find(option => option.value === modelValue?.value)?.label ?? modelValue?.label }}</span>
-            </template>
-          </NCombobox>
-          <NCombobox
-            v-model="selectedLanguage"
-            :items="languageOptions"
-            by="value"
-            :_combobox-input="{
-              placeholder: $t('common.all_languages') as string,
-              class: 'text-xs',
-            }"
-            :_combobox-list="{ class: 'min-w-[200px]' }"
-            :_combobox-trigger="{
-              btn: 'outline-gray',
-              size: 'xs',
-              trailing: 'i-lucide-chevron-down',
-              class: 'gap-1 px-2 text-xs leading-normal font-normal w-fit min-w-0 rounded-md border-[#d2cfc6] bg-[#f0efe9] dark:border-white/15 dark:bg-white/[0.06]',
-            }"
-          >
-            <template #trigger="{ modelValue }">
-              <span class="text-xs leading-none">{{ modelValue?.value ? languageOptions.find(option => option.value === modelValue.value)?.label ?? modelValue.label : $t('common.all_languages') }}</span>
-            </template>
-          </NCombobox>
-          <NCombobox v-model="selectedAuditProgress" :items="auditProgressFilterOptions" by="value" :_combobox-list="{ class: 'min-w-[200px]' }" :_combobox-trigger="{ btn: 'outline-gray', size: 'xs', trailing: 'i-lucide-chevron-down', class: 'gap-1 px-2 text-xs leading-normal font-normal w-fit min-w-0 rounded-md border-[#d2cfc6] bg-[#f0efe9] dark:border-white/15 dark:bg-white/[0.06]' }">
-            <template #trigger="{ modelValue }"><span class="text-xs leading-none">{{ auditProgressFilterOptions.find(option => option.value === modelValue?.value)?.label ?? modelValue?.label }}</span></template>
-          </NCombobox>
-          <NButton btn="outline-gray" size="xs" class="gap-1" aria-haspopup="dialog" @click="showAuditSettingsDialog = true">
-            <NIcon name="i-lucide-sliders-horizontal" class="h-3.5 w-3.5" aria-hidden="true" />
-            {{ $t('audit_settings_button') }}
-          </NButton>
-        </div>
+        <NButton
+          btn="outline-gray"
+          size="sm"
+          class="relative !h-11 !min-h-11 !w-11 !min-w-11 !shrink-0 !p-0"
+          :aria-label="$t('mobile_filters_button') as string"
+          aria-haspopup="dialog"
+          :aria-expanded="showMobileFiltersDrawer"
+          @click="showMobileFiltersDrawer = true"
+        >
+          <NIcon name="i-lucide-list-filter" class="h-4 w-4" aria-hidden="true" />
+          <span v-if="hasActiveMobileFilters" class="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-gray-900 dark:bg-gray-100" aria-hidden="true" />
+        </NButton>
       </div>
     </div>
+
+    <ClientOnly>
+      <NDrawer v-model:open="showMobileFiltersDrawer" direction="bottom">
+        <template #body>
+          <div class="max-h-[min(75dvh,36rem)] space-y-5 overflow-y-auto p-5 pb-[calc(env(safe-area-inset-bottom)+1.25rem)]">
+            <div class="flex items-center justify-between">
+              <h2 class="font-serif text-xl font-400 text-gray-900 dark:text-gray-100">{{ $t('mobile_filters_title') }}</h2>
+              <NButton icon btn="ghost-gray" size="xs" label="i-ph-x-bold" :aria-label="$t('common.close') as string" @click="showMobileFiltersDrawer = false" />
+            </div>
+
+            <div class="space-y-2">
+              <label class="block font-sans text-xs font-medium text-gray-600 dark:text-gray-400">{{ $t('mobile_filters_sort') }}</label>
+              <NCombobox
+                v-model="selectedSort"
+                :items="sortOptions"
+                by="value"
+                :_combobox-list="{ class: 'min-w-[200px]' }"
+                :_combobox-trigger="{ btn: 'outline-gray', size: 'sm', trailing: 'i-lucide-chevron-down', class: 'w-full justify-between rounded-md border-[#d2cfc6] bg-white px-3 dark:border-white/15 dark:bg-white/[0.06]', ariaLabel: $t('mobile_filters_sort') as string }"
+              >
+                <template #trigger="{ modelValue }">
+                  <span>{{ sortOptions.find(option => option.value === modelValue?.value)?.label ?? modelValue?.label }}</span>
+                </template>
+              </NCombobox>
+            </div>
+
+            <div class="space-y-2">
+              <label class="block font-sans text-xs font-medium text-gray-600 dark:text-gray-400">{{ $t('mobile_filters_language') }}</label>
+              <NCombobox
+                v-model="selectedLanguage"
+                :items="languageOptions"
+                by="value"
+                :_combobox-input="{ placeholder: $t('common.all_languages') as string, class: 'text-sm' }"
+                :_combobox-list="{ class: 'min-w-[200px]' }"
+                :_combobox-trigger="{ btn: 'outline-gray', size: 'sm', trailing: 'i-lucide-chevron-down', class: 'w-full justify-between rounded-md border-[#d2cfc6] bg-white px-3 dark:border-white/15 dark:bg-white/[0.06]', ariaLabel: $t('mobile_filters_language') as string }"
+              >
+                <template #trigger="{ modelValue }">
+                  <span>{{ modelValue?.value ? languageOptions.find(option => option.value === modelValue.value)?.label ?? modelValue.label : $t('common.all_languages') }}</span>
+                </template>
+              </NCombobox>
+            </div>
+
+            <div class="space-y-2">
+              <label class="block font-sans text-xs font-medium text-gray-600 dark:text-gray-400">{{ $t('mobile_filters_audit') }}</label>
+              <NCombobox
+                v-model="selectedAuditProgress"
+                :items="auditProgressFilterOptions"
+                by="value"
+                :_combobox-list="{ class: 'min-w-[200px]' }"
+                :_combobox-trigger="{ btn: 'outline-gray', size: 'sm', trailing: 'i-lucide-chevron-down', class: 'w-full justify-between rounded-md border-[#d2cfc6] bg-white px-3 dark:border-white/15 dark:bg-white/[0.06]', ariaLabel: $t('mobile_filters_audit') as string }"
+              >
+                <template #trigger="{ modelValue }">
+                  <span>{{ auditProgressFilterOptions.find(option => option.value === modelValue?.value)?.label ?? modelValue?.label }}</span>
+                </template>
+              </NCombobox>
+            </div>
+
+            <NButton btn="outline-gray" size="sm" class="w-full justify-center gap-2" aria-haspopup="dialog" @click="showMobileFiltersDrawer = false; showAuditSettingsDialog = true">
+              <NIcon name="i-lucide-sliders-horizontal" class="h-4 w-4" aria-hidden="true" />
+              {{ $t('audit_settings_button') }}
+            </NButton>
+            <NButton btn="solid-black" size="sm" class="w-full justify-center" @click="showMobileFiltersDrawer = false">
+              {{ $t('common.done') }}
+            </NButton>
+          </div>
+        </template>
+      </NDrawer>
+    </ClientOnly>
 
     <!-- First-load Skeleton -->
     <div v-if="!hasLoadedOnce && loading" class="space-y-5">
@@ -827,6 +859,10 @@ const selectedLanguageLabel = computed(() => selectedLanguage.value.value
   ? languageOptions.value.find(option => option.value === selectedLanguage.value.value)?.label ?? selectedLanguage.value.label
   : $t('common.all_languages') as string)
 const selectedAuditProgress = ref({ label: $t('audit_filter_all') as string, value: '' })
+const showMobileFiltersDrawer = ref(false)
+const hasActiveMobileFilters = computed(() =>
+  selectedSort.value.value !== 'newest' || selectedLanguage.value.value !== '' || selectedAuditProgress.value.value !== ''
+)
 const auditProgressFilterOptions = computed(() => [
   { label: $t('audit_filter_all') as string, value: '' },
   ...auditProgressOptions.map(option => ({ label: $t(option.labelKey) as string, value: option.value })),
