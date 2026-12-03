@@ -415,12 +415,13 @@ existing_review_outcome = "primary_source_confirmed"
 existing_review_notes = "2026-10-16. Formulation présente dans le texte de présentation/transcription publié par le Service culturel de l’Université Rennes 2 sous le nom d’ALT236. Source éditoriale directe de l’entretien; vérifier l’enregistrement si une preuve audiovisuelle est requise. https://culture.service.univ-rennes2.fr/article/alt-236-recherche-vertige-artistique"
 
 review_outcome = "primary_source_confirmed"
-reviewed_at = "2026-10-30"
-review_notes = "La transcription publiée par le Service culturel de l’Université Rennes 2 reproduit mot pour mot « notre réalité possède des limites infranchissables » dans la vidéo Stendhal Syndrome 11 et l’identifie comme une prise de parole d’ALT236. Le texte exact et le locuteur sont confirmés. La référence actuellement liée (« ALT 236 ») est générique; le titre précis de la vidéo et cette transcription devraient être enregistrés comme source/référence éditoriale."
+reviewed_at = "2026-12-04"
+review_notes = "Run 03 (2026-12-04) : la transcription du Service culturel de l’Université Rennes 2 est sous l’intertitre « STENDHAL SYNDROME 11 : LES ARCHITECTES DE L’IMPOSSIBLE » et présente, au début du texte transcrit, les mots « notre réalité possède des limites infranchissables » (saut de ligne entre « limites » et « infranchissables »). La prise de parole est celle d’ALT236; texte et locuteur confirmés par cette transcription primaire accessible. La référence de production « ALT 236 » reste générique : proposition séparée de la remplacer par le titre précis de la vidéo/transcription, en relisant les valeurs live avant application."
 
 [[quotes.audit_sources]]
 url = "https://culture.service.univ-rennes2.fr/article/alt-236-recherche-vertige-artistique"
 source_level = "primary"
+locator = "Section « STENDHAL SYNDROME 11 : LES ARCHITECTES DE L’IMPOSSIBLE », transcription textuelle; phrase au début du texte (lignes 1111–1113 de la page consultée)"
 support = "Transcription textuelle publiée par l’Université Rennes 2; le passage « notre réalité possède des limites infranchissables » apparaît au début de la conférence Stendhal Syndrome 11."
 [[quotes.attributions]]
 id = 12
@@ -444,9 +445,9 @@ quote_status = "unverified"
 existing_review_outcome = "inconclusive"
 existing_review_notes = "2026-10-16. Recherche exacte non concluante; aucune source primaire (épisode/sous-titres officiels) confirmant la réplique ou son attribution à Madelaine de Montargis n’a été retrouvée."
 
-review_outcome = "no_primary_source_found"
-reviewed_at = "2026-10-30"
-review_notes = "La recherche exacte du texte et de variantes avec le nom du personnage n’a pas retrouvé de scénario, sous-titres officiels, transcription de l’épisode ou extrait audiovisuel vérifiable. L’existence d’une œuvre nommée La Révolution ne confirme ni cette réplique ni son attribution à Madeleine de Montargis. Laisser le texte et les entités non vérifiés; une scène/minutage serait nécessaire pour conclure."
+review_outcome = "inconclusive"
+reviewed_at = "2026-12-04"
+review_notes = "Run 03 (2026-12-04) : la recherche de la formulation exacte, de variantes et du nom « Madeleine de Montargis » n’a pas retrouvé de source primaire accessible (épisode, scénario publié, sous-titres officiels ou transcription). Le titre de référence « La Révolution » ne suffit pas à confirmer la réplique ni l’identité du personnage; aucun auteur alternatif n’est établi. Résultat inconclusif; garder texte et attribution non vérifiés. Prochaine recherche utile : identifier l’œuvre/épisode exact et son diffuseur, puis consulter une copie légalement accessible avec timecode ou sous-titres officiels."
 [[quotes.attributions]]
 id = 13
 author_id = 6
@@ -469,14 +470,20 @@ quote_status = "incorrect"
 existing_review_outcome = "source_candidate_found"
 existing_review_notes = "2026-10-16. Formulation retrouvée dans la transcription d’une intervention de Simon Sinek racontant un échange avec Richard Branson: attribution indirecte, pas une source de Branson. Dans la base, « dit » semble être une coquille pour « did ». https://pickscribe.com/v/3vX2iVIJMFQ/"
 
-review_outcome = "source_candidate_found"
-reviewed_at = "2026-10-30"
-review_notes = "Une transcription secondaire d’une conférence de Simon Sinek rapporte précisément l’anecdote où Richard Branson dit : « Do not judge me by anything I did at Virgin. If you want to judge my life, you judge me by the quality of my children. » Le texte de production contient la coquille « dit » au lieu de « did ». L’énoncé reste un propos rapporté par Sinek, pas un enregistrement ou texte de Branson; corriger la coquille est justifié, mais garder l’attribution comme indirectement sourcée."
+review_outcome = "inconclusive"
+reviewed_at = "2026-12-04"
+review_notes = "Run 03 (2026-12-04) : une transcription secondaire du discours de Simon Sinek rapporte une anecdote de dîner avec Richard Branson et donne « did » là où le snapshot porte la coquille « dit ». Cela établit la circulation d’une version corrigée dans le récit de Sinek, pas les mots prononcés directement par Branson. Aucune source primaire de Branson (enregistrement, entretien ou publication) retrouvée pour cette formulation. Résultat inconclusif selon le critère primaire; ne pas proposer la correction de production sur cette seule preuve secondaire. Piste : localiser l’enregistrement direct du dîner ou une publication de Branson avec le même libellé."
 
 [[quotes.audit_sources]]
 url = "https://singjupost.com/the-infinite-game-how-to-lead-in-the-21st-century-simon-sinek-transcript/"
 source_level = "secondary"
+locator = "Passage final où Simon Sinek rapporte un dîner et une conversation avec Richard Branson"
 support = "Transcription de la conférence de Simon Sinek; il rapporte l’échange avec Branson et donne la formulation avec « did »."
+[[quotes.audit_sources]]
+url = "https://pickscribe.com/v/3vX2iVIJMFQ/"
+source_level = "secondary_transcript"
+locator = "Transcription du discours The Infinite Game, anecdote de dîner avec Richard Branson, vers la conclusion"
+support = "Transcription secondaire du récit de Sinek, non témoignage direct de Branson; elle donne « did » plutôt que la coquille « dit » du snapshot."
 [[quotes.attributions]]
 id = 14
 author_id = 143
@@ -497,19 +504,26 @@ quote_status = "unverified"
 existing_review_outcome = "possible_misattribution"
 existing_review_notes = "2026-10-16. Le texte de l’Université de Californie indique que le titre du recueil d’Alice Walker reprend une expression de Lame Deer; d’autres sources reproduisent la phrase complète sous John Fire Lame Deer, Seeker of Visions. Attribution actuelle à Alice Walker probablement erronée. Vérifier le livre original. https://content.ucpress.edu/chapters/11327.ch01.pdf ; https://artguide.artforum.com/uploads/guide.005/id18282/press_release.pdf"
 
-review_outcome = "possible_misattribution"
-reviewed_at = "2026-10-30"
-review_notes = "La source universitaire de l’éditeur de Field Days explique qu’Alice Walker a emprunté à Lame Deer l’expression qui devient le titre de son recueil de poésie. Un communiqué de galerie cite la formule dans Lame Deer, Seeker of Visions (1972). L’attribution actuelle à Alice Walker confond vraisemblablement le titre du livre avec l’auteur de la formule; auteur probable : John Fire Lame Deer. Le texte exact doit encore être contrôlé dans le livre primaire avant de marquer la citation vérifiée ou de modifier la production."
+review_outcome = "inconclusive"
+reviewed_at = "2026-12-04"
+review_notes = "Run 03 (2026-12-04) : les sources secondaires consultées rattachent le titre du recueil d’Alice Walker à Lame Deer et reproduisent la formule « Horses make a landscape look more beautiful ». Le catalogue de l’édition de 1972 de Lame Deer, Seeker of Visions confirme l’existence du livre, sans donner le passage. Le texte primaire n’a pas pu être consulté : Open Library n’offrait qu’un aperçu/recherche empruntable et l’accès au contenu n’était pas disponible; aucun scan de page légalement accessible n’a été trouvé. L’attribution à Walker est douteuse, mais Lame Deer et la formulation exacte restent à vérifier dans le livre. Résultat inconclusif; prochaine étape : consulter l’édition 1972 ou 1976 par emprunt légal et relever la page de l’épigraphe."
 
 [[quotes.audit_sources]]
 url = "https://content.ucpress.edu/chapters/11327.ch01.pdf"
 source_level = "authoritative_secondary"
+locator = "Sample chapter of Field Days, passage explaining Walker borrowed the expression for her collection title from Lame Deer"
 support = "L’éditeur universitaire indique qu’Alice Walker a emprunté l’expression du titre à Lame Deer."
 
 [[quotes.audit_sources]]
 url = "https://artguide.artforum.com/uploads/guide.005/id18282/press_release.pdf"
 source_level = "secondary"
+locator = "Press release, epigraph before exhibition announcement; cites Lame Deer, Seeker of Visions (1972)"
 support = "Le communiqué cite la phrase attribuée à Lame Deer et donne la référence Lame Deer, Seeker of Visions, 1972."
+[[quotes.audit_sources]]
+url = "https://openlibrary.org/books/OL4470313M/Lame_Deer_seeker_of_visions"
+source_level = "archive_catalog"
+locator = "Catalog record for the 1972 Simon and Schuster edition, 288 pages; page text not previewed"
+support = "Notice bibliographique établissant une édition disponible pour consultation; elle ne reproduit pas la phrase."
 [[quotes.attributions]]
 id = 15
 author_id = 110
@@ -530,13 +544,14 @@ quote_status = "unverified"
 existing_review_outcome = "source_candidate_found"
 existing_review_notes = "2026-10-16. Plusieurs références secondaires attribuent la formule à Anatole France et au Garden of Epicurus; le passage n’a pas été localisé dans le texte primaire du livre. À vérifier sur édition/page. https://iperceptive.com/quote/nine-tenths-of-education-is-encouragement-2/"
 
-review_outcome = "no_primary_source_found"
-reviewed_at = "2026-10-30"
-review_notes = "La formule apparaît sur de nombreuses listes d’éducation attribuée à Anatole France, mais aucune œuvre ni page de France n’a été identifiée. Les sources consultées sont des compilations secondaires sans référence d’origine. L’attribution reste non vérifiée; ne pas la traiter comme établie sans localisation dans un texte primaire."
+review_outcome = "inconclusive"
+reviewed_at = "2026-12-04"
+review_notes = "Run 03 (2026-12-04) : les sources trouvées reproduisent la formule et l’attribuent à Anatole France, mais ne pointent pas vers une œuvre, une édition ou une page primaire. La recherche d’une formulation française/anglaise dans des œuvres accessibles n’a pas abouti à une occurrence contrôlable. L’attribution et le texte exact restent non vérifiés; une compilation ou une affiche institutionnelle ne confirme pas l’auteur. Piste : remonter les références de recueils de citations jusqu’à une édition primaire d’Anatole France et vérifier le passage en français avant de conclure."
 
 [[quotes.audit_sources]]
 url = "https://www.niehs.nih.gov/health/kids/topics/environment-health/quotations/quotations-on-education"
 source_level = "secondary"
+locator = "Section « Quotations on Education », entrée Anatole France (lines 101–102)"
 support = "Compilation institutionnelle qui attribue la formule à Anatole France sans citer d’œuvre ou de page; elle atteste la circulation, pas l’origine."
 [[quotes.attributions]]
 id = 16
