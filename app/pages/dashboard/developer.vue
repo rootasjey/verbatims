@@ -368,10 +368,16 @@ const permissionSections = [
   {
     label: String($t('permissions_group_themes')),
     columns: [
+      { label: String($t('permissions_column_read')) },
+      { label: String($t('permissions_column_propose')) },
+      { label: String($t('permissions_column_apply')) },
       { label: String($t('permissions_column_manage')) },
       { label: String($t('permissions_column_delete')) },
     ],
-    rows: [{ label: String($t('permissions_row_themes')), note: String($t('permissions_note_moderator')), noteTooltip: String($t('permissions_note_moderator_tooltip')), scopes: ['admin:themes', 'delete:themes'] }],
+    rows: [
+      { label: String($t('permissions_row_themes')), scopes: ['read:themes', null, null, 'admin:themes', 'delete:themes'] },
+      { label: String($t('permissions_row_theme_proposals')), scopes: [null, 'propose:theme-proposals', 'apply:approved-theme-proposals', null, null] },
+    ],
   },
 ]
 

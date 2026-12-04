@@ -1,0 +1,234 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { createTestDb, seedUser } from './test-db'
+import type { TestDb } from './test-db'
+
+let testDb: TestDb
+let listAuditRoute: (event: any) => Promise<any>
+let getAuditRoute: (event: any) => Promise<any>
+let createProposalRoute: (event: any) => Promise<any>
+let decideProposalRoute: (event: any) => Promise<any>
+let applyProposalRoute: (event: any) => Promise<any>
+
+vi.mock('hub:db', async () => ({
+  get db() { return testDb.db },
+  schema: await import('../../db/schema'),
+}))
+
+beforeAll(async () => {
+  vi.stubGlobal('defineEventHandler', (handler: (event: any) => unknown) => handler)
+  vi.stubGlobal('defineRouteMeta', () => {})
+  vi.stubGlobal('readBody', async (event: any) => event.body)
+  vi.stubGlobal('readValidatedBody', async (event: any, parse: (body: unknown) => unknown) => parse(event.body))
+  vi.stubGlobal('setResponseStatus', (event: any, status: number) => { event.statusCode = status })
+  vi.stubGlobal('getRouterParam', (event: any, key: string) => event.params?.[key])
+  vi.stubGlobal('getQuery', (event: any) => event.query ?? {})
+  vi.stubGlobal('getHeader', (event: any, name: string) => event.node?.req?.headers?.[name.toLowerCase()])
+  vi.stubGlobal('requireModerator', async (event: any) => ({ user: event.context.user }))
+  vi.stubGlobal('throwServer', (statusCode: number, message: string) => { throw Object.assign(new Error(message), { statusCode }) })
+
+  listAuditRoute = (await import('../../api/v1/themes/audit/index.get')).default as any
+  getAuditRoute = (await import('../../api/v1/themes/audit/[id].get')).default as any
+  createProposalRoute = (await import('../../api/v1/themes/proposals/index.post')).default as any
+  decideProposalRoute = (await import('../../api/admin/themes/proposals/[id]/decision.post')).default as any
+  applyProposalRoute = (await import('../../api/v1/themes/proposals/[id]/apply.post')).default as any
+})
+
+afterAll(() => vi.unstubAllGlobals())
+
+beforeEach(() => {
+  testDb = createTestDb()
+})
+
+function apiEvent(userId: number, permissions: string[], body?: unknown) {
+  return {
+    body,
+    context: { api: { id: 100 + userId, userId, userName: `User ${userId}`, name: 'Theme proposal test key',
+      keyPrefix: 'vbt_test', permissions, userRole: 'user' } },
+    params: {}, node: { req: { headers: { 'x-request-id': 'test-request-id' } } },
+  }
+}
+
+function moderatorEvent(userId: number, role: string, proposalId: number, body: unknown) {
+  return { body, params: { id: String(proposalId) }, context: { user: { id: userId, role } }, node: { req: { headers: {} } } }
+}
+
+function proposalContent(name: string) {
+  return {
+    name, description: 'A reviewed description.', language: 'en',
+    translations: [{ language: 'fr', name: 'Thème relu', description: null, home_copy: { editorialTitle: 'À la une' } }],
+    filters: [{ type: 'keyword', value: 'courage', match_mode: 'any' }],
+  }
+}
+
+function proposalBody(target: unknown, operation: 'create' | 'update', content: ReturnType<typeof proposalContent>) {
+  return {
+    operation, target, content, rationale: 'Editorial scope and evidence have been reviewed.',
+    references: [{ title: 'Editorial brief', url: 'https://example.org/brief', locator: 'section 2' }],
+    evidence: [{ claim: 'The theme fits the campaign.', url: 'https://example.org/source', locator: 'paragraph 3', excerpt: 'A sourced excerpt.' }],
+  }
+}
+
+async function approve(proposalId: number, proposerId = 1) {
+  const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
+    .where(eq(testDb.schema.themeProposals.id, proposalId)).get()
+  expect(proposal).toBeDefined()
+  expect(proposal?.proposedBy).toBe(proposerId)
+  await seedUser(testDb.db, { id: 2, email: 'moderator@test.cc', role: 'moderator' })
+  return decideProposalRoute(moderatorEvent(2, 'moderator', proposalId, { decision: 'approved' }))
+}
+
+describe('restricted theme proposal workflow', () => {
+  it('returns only audit fields and a digest usable for a base-state check', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    await expect(listAuditRoute(apiEvent(1, ['read']))).rejects.toMatchObject({ statusCode: 403 })
+    const [theme] = await testDb.db.insert(testDb.schema.themes).values({
+      slug: 'public-safe', name: 'Public safe theme', description: 'Description', config: JSON.stringify({ secret: 'private config' }),
+    }).returning({ id: testDb.schema.themes.id })
+
+    const event = apiEvent(1, ['read:themes'])
+    const list = await listAuditRoute(event)
+    expect(list.data[0]).toHaveProperty('base_digest')
+    expect(list.data[0]).not.toHaveProperty('config')
+    expect(list.data[0]).not.toHaveProperty('pending_suggestions_count')
+
+    event.params.id = String(theme!.id)
+    const detail = await getAuditRoute(event)
+    expect(detail.data).toHaveProperty('base_digest', list.data[0].base_digest)
+    expect(detail.data).not.toHaveProperty('config')
+  })
+
+  it('rejects unknown fields and incomplete evidence', async () => {
+    const event = apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { slug: 'new-theme' }, 'create', proposalContent('New theme'),
+    ))
+    ;(event.body as any).content.config = { featured_quote_id: 3 }
+    await expect(createProposalRoute(event)).rejects.toThrow()
+
+    const invalid = proposalBody({ slug: 'new-theme' }, 'create', proposalContent('New theme'))
+    invalid.evidence = []
+    await expect(createProposalRoute(apiEvent(1, ['propose:theme-proposals'], invalid))).rejects.toThrow()
+  })
+
+  it('creates, separately approves, atomically applies, and idempotently returns a new draft theme', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    const createdEvent = apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { slug: 'quiet-courage' }, 'create', proposalContent('Quiet Courage'),
+    ))
+    const created = await createProposalRoute(createdEvent)
+    expect(createdEvent.statusCode).toBe(201)
+    expect(created.data.status).toBe('pending')
+    await approve(created.data.id)
+
+    const applyEvent = apiEvent(3, ['apply:approved-theme-proposals'])
+    applyEvent.params.id = String(created.data.id)
+    const applied = await applyProposalRoute(applyEvent)
+    expect(applied).toMatchObject({ success: true, result: 'applied', proposal_id: created.data.id })
+
+    const theme = await testDb.db.select().from(testDb.schema.themes)
+      .where(eq(testDb.schema.themes.slug, 'quiet-courage')).get()
+    expect(theme).toMatchObject({ publicationStatus: 'draft', homeIsActive: false, socialIsActive: false, isDefault: false })
+    expect(theme?.scheduledStart).toBeNull()
+    expect(theme?.scheduledEnd).toBeNull()
+    expect(await testDb.db.select().from(testDb.schema.themeTranslations).where(eq(testDb.schema.themeTranslations.themeId, theme!.id)).all()).toHaveLength(1)
+    expect(await testDb.db.select().from(testDb.schema.themeContentFilters).where(eq(testDb.schema.themeContentFilters.themeId, theme!.id)).all()).toHaveLength(1)
+
+    const repeated = await applyProposalRoute(applyEvent)
+    expect(repeated).toMatchObject({ success: true, result: 'already_applied', application_id: applied.application_id })
+    expect(await testDb.db.select().from(testDb.schema.themes).where(eq(testDb.schema.themes.slug, 'quiet-courage')).all()).toHaveLength(1)
+  })
+
+  it('updates only approved draft fields and reconciles the complete translations and filters', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: 'editable-draft', name: 'Before' })
+      .returning({ id: testDb.schema.themes.id })
+    await testDb.db.insert(testDb.schema.themeTranslations).values({
+      themeId: theme!.id, language: 'en', name: 'Before', homeCopy: JSON.stringify({ legacyCopy: 'preserve', editorialTitle: 'Old title' }),
+    })
+    await testDb.db.insert(testDb.schema.themeContentFilters).values({ themeId: theme!.id, type: 'keyword', value: 'old' })
+
+    const auditEvent = apiEvent(1, ['read:themes'])
+    auditEvent.params.id = String(theme!.id)
+    const base = await getAuditRoute(auditEvent)
+    const content = {
+      ...proposalContent('After'),
+      translations: [{ language: 'en', name: 'After', description: null, home_copy: { editorialTitle: 'New title' } }],
+      filters: [{ type: 'keyword' as const, value: 'new', match_mode: 'all' as const }],
+    }
+    const created = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', content,
+    )))
+    await approve(created.data.id)
+    const applyEvent = apiEvent(3, ['apply:approved-theme-proposals'])
+    applyEvent.params.id = String(created.data.id)
+    expect(await applyProposalRoute(applyEvent)).toMatchObject({ result: 'applied' })
+
+    const updated = await testDb.db.select().from(testDb.schema.themes).where(eq(testDb.schema.themes.id, theme!.id)).get()
+    expect(updated?.name).toBe('After')
+    expect(updated?.publicationStatus).toBe('draft')
+    expect(await testDb.db.select().from(testDb.schema.themeContentFilters).where(eq(testDb.schema.themeContentFilters.themeId, theme!.id)).all())
+      .toMatchObject([{ value: 'new', matchMode: 'all' }])
+    const translation = await testDb.db.select().from(testDb.schema.themeTranslations).where(eq(testDb.schema.themeTranslations.themeId, theme!.id)).get()
+    expect(JSON.parse(translation!.homeCopy!)).toEqual({ legacyCopy: 'preserve', editorialTitle: 'New title' })
+  })
+
+  it('records human revocation and prevents a later application', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    const created = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { slug: 'revoked-theme' }, 'create', proposalContent('Revoked theme'),
+    )))
+    await approve(created.data.id)
+    await decideProposalRoute(moderatorEvent(2, 'moderator', created.data.id, { decision: 'revoked', reason: 'Campaign withdrawn.' }))
+
+    const applyEvent = apiEvent(3, ['apply:approved-theme-proposals'])
+    applyEvent.params.id = String(created.data.id)
+    await expect(applyProposalRoute(applyEvent)).rejects.toThrow('A current human approval for this exact proposal is required')
+    const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
+    expect(proposal?.status).toBe('revoked')
+    expect(await testDb.db.select().from(testDb.schema.themes).where(eq(testDb.schema.themes.slug, 'revoked-theme')).all()).toHaveLength(0)
+  })
+
+  it('rechecks the full draft snapshot and makes a stale proposal terminal without partial child writes', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: 'draft-theme', name: 'Before' })
+      .returning({ id: testDb.schema.themes.id })
+    const auditEvent = apiEvent(1, ['read:themes'])
+    auditEvent.params.id = String(theme!.id)
+    const base = await getAuditRoute(auditEvent)
+    const created = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', proposalContent('After'),
+    )))
+    await approve(created.data.id)
+    await testDb.db.insert(testDb.schema.themeContentFilters).values({ themeId: theme!.id, type: 'keyword', value: 'changed concurrently' })
+
+    const applyEvent = apiEvent(3, ['apply:approved-theme-proposals'])
+    applyEvent.params.id = String(created.data.id)
+    await expect(applyProposalRoute(applyEvent)).rejects.toThrow('Theme state or slug changed before atomic application')
+    const currentTheme = await testDb.db.select().from(testDb.schema.themes).where(eq(testDb.schema.themes.id, theme!.id)).get()
+    expect(currentTheme?.name).toBe('Before')
+    const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
+    expect(proposal?.status).toBe('conflicted')
+  })
+
+  it('refuses applications to published themes with an auditable terminal conflict', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    const [theme] = await testDb.db.insert(testDb.schema.themes).values({
+      slug: 'published-theme', name: 'Published', publicationStatus: 'published',
+    }).returning({ id: testDb.schema.themes.id })
+    const event = apiEvent(1, ['read:themes'])
+    event.params.id = String(theme!.id)
+    const base = await getAuditRoute(event)
+    const created = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', proposalContent('Public update'),
+    )))
+    await approve(created.data.id)
+    const applyEvent = apiEvent(3, ['apply:approved-theme-proposals'])
+    applyEvent.params.id = String(created.data.id)
+    await expect(applyProposalRoute(applyEvent)).rejects.toThrow('Application to published themes is disabled pending owner decision')
+    const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
+    expect(proposal?.status).toBe('conflicted')
+  })
+})

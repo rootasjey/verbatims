@@ -34,6 +34,23 @@ describe('hashApiKey', () => {
   })
 })
 
+describe('theme proposal permissions', () => {
+  it('keeps audit read, proposal, application, and administrative theme scopes distinct', async () => {
+    const { hasApiPermission, validateApiKeyPermissions } = await import('../api-key')
+    const key = {
+      id: 1, userId: 7, name: 'Theme audit', keyPrefix: 'vbt_test', permissions: ['read:themes'],
+      readRateLimit: 100, readWindowSec: 60, writeRateLimit: 100, writeWindowSec: 60,
+      isActive: true, userRole: 'user', userName: 'Standard user',
+    }
+
+    expect(validateApiKeyPermissions(['read:themes', 'propose:theme-proposals', 'apply:approved-theme-proposals']))
+      .toEqual(['read:themes', 'propose:theme-proposals', 'apply:approved-theme-proposals'])
+    expect(hasApiPermission(key, 'read:themes')).toBe(true)
+    expect(hasApiPermission(key, 'admin:themes')).toBe(false)
+    expect(hasApiPermission(key, 'apply:approved-theme-proposals')).toBe(false)
+  })
+})
+
 describe('generateApiKey', () => {
   it('returns object with plainKey, keyHash, keyPrefix', async () => {
     const { generateApiKey } = await import('../api-key')
