@@ -79,6 +79,40 @@ function proposalBody(target: unknown, operation: 'create' | 'update', content: 
   }
 }
 
+function d1AdapterWithBatchInterception(beforeFirstBatch?: () => Promise<void>) {
+  let intercept = beforeFirstBatch
+  return {
+    prepare(query: string) {
+      let args: unknown[] = []
+      const statement = {
+        query,
+        args,
+        bind(...values: unknown[]) { args = values; statement.args = values; return statement },
+        async all() {
+          const result = await testDb.client.execute({ sql: query, args: args as never[] })
+          return { results: result.rows }
+        },
+        async run() {
+          const result = await testDb.client.execute({ sql: query, args: args as never[] })
+          return { success: true, results: result.rows, meta: result }
+        },
+        async raw() {
+          const result = await testDb.client.execute({ sql: query, args: args as never[] })
+          return result.rows.map(row => Object.values(row))
+        },
+      }
+      return statement
+    },
+    async batch(statements: Array<{ query: string; args: unknown[] }>) {
+      const callback = intercept
+      intercept = undefined
+      if (callback) await callback()
+      const results = await testDb.client.batch(statements.map(statement => ({ sql: statement.query, args: statement.args as never[] })))
+      return results.map(result => ({ success: true, results: result.rows, meta: result }))
+    },
+  }
+}
+
 async function approve(proposalId: number, proposerId = 1) {
   const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
     .where(eq(testDb.schema.themeProposals.id, proposalId)).get()
@@ -170,6 +204,84 @@ describe('restricted theme proposal workflow', () => {
     const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
       .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
     expect(proposal?.status).toBe('pending')
+  })
+
+  it.each(['pending', 'approved'] as const)('invalidates a %s proposal when its replacement is created', async (initialStatus) => {
+    await seedUser(testDb.db, { id: 1 })
+    const original = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { slug: `superseded-${initialStatus}` }, 'create', proposalContent('Original version'),
+    )))
+    if (initialStatus === 'approved') await approve(original.data.id)
+
+    const replacement = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], {
+      ...proposalBody({ slug: `superseded-${initialStatus}` }, 'create', proposalContent('Corrected version')),
+      supersedes_id: original.data.id,
+    }))
+
+    const superseded = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, original.data.id)).get()
+    expect(superseded).toMatchObject({ status: 'conflicted', failureReason: 'Superseded by a newer proposal version' })
+    await expect(decideProposalRoute(moderatorEvent(2, 'moderator', original.data.id, {
+      decision: 'approved', digest: original.data.digest,
+    }))).rejects.toMatchObject({ statusCode: 409 })
+    const applyEvent = apiEvent(3, ['apply:approved-theme-proposals'])
+    applyEvent.params.id = String(original.data.id)
+    await expect(applyProposalRoute(applyEvent)).rejects.toMatchObject({ statusCode: 409 })
+    expect(await testDb.db.select().from(testDb.schema.themes)
+      .where(eq(testDb.schema.themes.slug, `superseded-${initialStatus}`)).all()).toHaveLength(0)
+    const supersedeAudit = await testDb.db.select().from(testDb.schema.themeProposalAudit)
+      .where(eq(testDb.schema.themeProposalAudit.proposalId, original.data.id)).all()
+    expect(supersedeAudit.some(item => item.action === 'proposal_superseded'
+      && item.reason === `Superseded by proposal #${replacement.data.id}`)).toBe(true)
+  })
+
+  it('blocks approval when a replacement is created after the review read but before its batch', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    await seedUser(testDb.db, { id: 2, email: 'reviewer@test.cc', role: 'moderator' })
+    const original = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { slug: 'decision-replacement-race' }, 'create', proposalContent('Original'),
+    )))
+    const adapter = d1AdapterWithBatchInterception(async () => {
+      await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], {
+        ...proposalBody({ slug: 'decision-replacement-race' }, 'create', proposalContent('Replacement')),
+        supersedes_id: original.data.id,
+      }))
+    })
+    testDb = { ...testDb, db: drizzleD1(adapter as never, { schema: testDb.schema }) as never }
+
+    await expect(decideProposalRoute(moderatorEvent(2, 'moderator', original.data.id, {
+      decision: 'approved', digest: original.data.digest,
+    }))).rejects.toMatchObject({ statusCode: 409 })
+    const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, original.data.id)).get()
+    expect(proposal?.status).toBe('conflicted')
+    const audit = await testDb.db.select().from(testDb.schema.themeProposalAudit)
+      .where(eq(testDb.schema.themeProposalAudit.proposalId, original.data.id)).all()
+    expect(audit.some(item => item.outcome === 'succeeded' && item.actorUserId === 2)).toBe(false)
+  })
+
+  it('blocks application when a replacement is created after approval but before the apply batch', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    const original = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { slug: 'apply-replacement-race' }, 'create', proposalContent('Original'),
+    )))
+    await approve(original.data.id)
+    const adapter = d1AdapterWithBatchInterception(async () => {
+      await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], {
+        ...proposalBody({ slug: 'apply-replacement-race' }, 'create', proposalContent('Replacement')),
+        supersedes_id: original.data.id,
+      }))
+    })
+    testDb = { ...testDb, db: drizzleD1(adapter as never, { schema: testDb.schema }) as never }
+
+    const applyEvent = apiEvent(3, ['apply:approved-theme-proposals'])
+    applyEvent.params.id = String(original.data.id)
+    await expect(applyProposalRoute(applyEvent)).rejects.toMatchObject({ statusCode: 409 })
+    const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, original.data.id)).get()
+    expect(proposal?.status).toBe('conflicted')
+    expect(await testDb.db.select().from(testDb.schema.themes)
+      .where(eq(testDb.schema.themes.slug, 'apply-replacement-race')).all()).toHaveLength(0)
   })
 
   it('does not record a losing concurrent decision as successful', async () => {

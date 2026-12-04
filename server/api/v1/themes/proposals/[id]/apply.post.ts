@@ -20,6 +20,13 @@ export default defineEventHandler(async (event) => {
     return { success: true, result: 'already_applied', proposal_id: proposalId, application_id: proposal.applicationId,
       applied_at: proposal.appliedAt }
   }
+  const successor = await db.select({ id: schema.themeProposals.id }).from(schema.themeProposals)
+    .where(eq(schema.themeProposals.supersedesId, proposalId)).get()
+  if (successor) {
+    await writeThemeProposalAudit({ proposalId, action: 'apply', outcome: 'refused', digest: proposal.digest,
+      actorUserId: api.userId, apiKeyId: api.id, requestId, reason: `Proposal was superseded by proposal #${successor.id}` })
+    throwServer(409, 'A superseded proposal cannot be applied')
+  }
   if (api.userId === proposal.proposedBy) {
     await writeThemeProposalAudit({ proposalId, action: 'apply', outcome: 'denied', digest: proposal.digest,
       actorUserId: api.userId, apiKeyId: api.id, requestId, reason: 'Application actor must be distinct from proposer' })
@@ -75,6 +82,7 @@ export default defineEventHandler(async (event) => {
   } else {
     claimConditions.push(snapshotCasCondition(proposalId, proposal.themeId!))
   }
+  claimConditions.push(sql`NOT EXISTS (SELECT 1 FROM theme_proposals newer WHERE newer.supersedes_id = ${proposalId})` as any)
 
   const claim = db.update(schema.themeProposals).set({ applicationId })
     .where(and(...claimConditions)).returning({ id: schema.themeProposals.id })

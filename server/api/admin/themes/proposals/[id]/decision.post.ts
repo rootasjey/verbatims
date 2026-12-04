@@ -22,6 +22,13 @@ export default defineEventHandler(async (event) => {
 
   const proposal = await db.select().from(schema.themeProposals).where(eq(schema.themeProposals.id, proposalId)).get()
   if (!proposal) throwServer(404, 'Theme proposal not found')
+  const successor = await db.select({ id: schema.themeProposals.id }).from(schema.themeProposals)
+    .where(eq(schema.themeProposals.supersedesId, proposalId)).get()
+  if (successor) {
+    await writeThemeProposalAudit({ proposalId, action: 'decision', outcome: 'denied', digest: proposal.digest,
+      actorUserId: user.id, requestId: requestAuditId(event), reason: `Proposal was superseded by proposal #${successor.id}` })
+    throwServer(409, 'A superseded proposal cannot be decided')
+  }
   if (body.digest !== proposal.digest) {
     await writeThemeProposalAudit({ proposalId, action: String(body.decision), outcome: 'denied', digest: proposal.digest,
       actorUserId: user.id, requestId: requestAuditId(event), reason: 'Reviewed digest no longer matches the current proposal' })
@@ -63,13 +70,15 @@ export default defineEventHandler(async (event) => {
         ${user.id}, ${Math.floor(now.getTime() / 1000)}, ${expiresAt ? Math.floor(expiresAt.getTime() / 1000) : null},
         ${decision === 'approved' ? null : reason}
         FROM theme_proposals p WHERE p.id = ${proposalId} AND p.status = ${expectedStatus}
-          AND p.digest = ${proposal.digest} AND p.proposed_by != ${user.id} ${expectedExpiry}`)
+          AND p.digest = ${proposal.digest} AND p.proposed_by != ${user.id} ${expectedExpiry}
+          AND NOT EXISTS (SELECT 1 FROM theme_proposals newer WHERE newer.supersedes_id = p.id)`)
         .returning({ id: schema.themeProposalDecisions.id }),
       db.update(schema.themeProposals).set({
         status: nextStatus,
         ...(decision === 'approved' ? { approvalDigest: proposal.digest, approvedBy: user.id, approvedAt: now, decisionReason: null } : { decisionReason: reason }),
       }).where(and(eq(schema.themeProposals.id, proposalId), eq(schema.themeProposals.status, expectedStatus), eq(schema.themeProposals.digest, proposal.digest),
-        ...(decision === 'approved' ? [gt(schema.themeProposals.expiresAt, now)] : []))).returning({ id: schema.themeProposals.id }),
+        ...(decision === 'approved' ? [gt(schema.themeProposals.expiresAt, now)] : []),
+        sql`NOT EXISTS (SELECT 1 FROM theme_proposals newer WHERE newer.supersedes_id = ${proposalId})`)).returning({ id: schema.themeProposals.id }),
       db.insert(schema.themeProposalAudit).select(sql`SELECT NULL, p.id, ${decision}, 'succeeded', p.digest,
         ${user.id}, NULL, ${requestId}, NULL, ${decision === 'approved' ? null : reason}, unixepoch()
         FROM theme_proposals p WHERE p.id = ${proposalId} AND p.status = ${nextStatus} AND p.digest = ${proposal.digest}

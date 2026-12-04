@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db, schema } from 'hub:db'
 import { requireApiPermission } from '~~/server/utils/api-key'
 import { buildThemeProposalDiff, digestCanonical, normalizeContent, readThemeProposalSnapshot, themeProposalSchema, toPublicThemeSnapshot } from '~~/server/utils/theme-proposal'
@@ -68,16 +68,26 @@ export default defineEventHandler(async (event) => {
   const digest = digestCanonical(payload)
   const requestId = requestAuditId(event)
 
-  const results = await db.batch([
+  const statements: [any, ...any[]] = [
     db.insert(schema.themeProposals).values({
       operation: input.operation, themeId, slug, supersedesId, baseSnapshot: baseSnapshot ? JSON.stringify(baseSnapshot) : null,
       payload: JSON.stringify(payload), digest, proposedBy: api.userId, apiKeyId: api.id,
       status: 'pending', createdAt, expiresAt,
     }).returning({ id: schema.themeProposals.id }),
-    db.insert(schema.themeProposalAudit).select(sql`SELECT NULL, p.id, 'proposal_created', 'succeeded', p.digest,
+  ]
+  if (supersedesId !== null) {
+    statements.push(db.update(schema.themeProposals).set({ status: 'conflicted', failureReason: 'Superseded by a newer proposal version' })
+      .where(and(eq(schema.themeProposals.id, supersedesId), inArray(schema.themeProposals.status, ['pending', 'approved']))))
+    statements.push(db.insert(schema.themeProposalAudit).select(sql`SELECT NULL, previous.id, 'proposal_superseded', 'succeeded', previous.digest,
+      ${api.userId}, ${api.id}, ${requestId}, NULL, 'Superseded by proposal #' || current.id, unixepoch()
+      FROM theme_proposals current JOIN theme_proposals previous ON previous.id = current.supersedes_id
+      WHERE current.digest = ${digest} AND current.proposed_by = ${api.userId}
+        AND current.supersedes_id = ${supersedesId} ORDER BY current.id DESC LIMIT 1`))
+  }
+  statements.push(db.insert(schema.themeProposalAudit).select(sql`SELECT NULL, p.id, 'proposal_created', 'succeeded', p.digest,
       ${api.userId}, ${api.id}, ${requestId}, NULL, NULL, unixepoch() FROM theme_proposals p
-      WHERE p.digest = ${digest} AND p.proposed_by = ${api.userId} ORDER BY p.id DESC LIMIT 1`),
-  ] as any)
+      WHERE p.digest = ${digest} AND p.proposed_by = ${api.userId} ORDER BY p.id DESC LIMIT 1`))
+  const results = await db.batch(statements)
 
   const created = (results[0] as Array<{ id: number }> | undefined)?.[0]
   if (!created?.id) throwServer(500, 'Theme proposal was not recorded')
