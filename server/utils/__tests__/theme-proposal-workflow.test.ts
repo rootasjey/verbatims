@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
+import { drizzle as drizzleD1 } from 'drizzle-orm/d1'
 import { createTestDb, seedUser } from './test-db'
 import type { TestDb } from './test-db'
 
@@ -210,6 +211,74 @@ describe('restricted theme proposal workflow', () => {
     const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
       .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
     expect(proposal?.status).toBe('conflicted')
+  })
+
+  it('rejects a concurrent draft edit in the D1-prepared atomic batch', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: 'd1-race-theme', name: 'Before' })
+      .returning({ id: testDb.schema.themes.id })
+    const auditEvent = apiEvent(1, ['read:themes'])
+    auditEvent.params.id = String(theme!.id)
+    const base = await getAuditRoute(auditEvent)
+    const created = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', proposalContent('Approved name'),
+    )))
+    await approve(created.data.id)
+
+    const preparedSql: string[] = []
+    let injectedConcurrentEdit = false
+    const d1 = {
+      prepare(query: string) {
+        preparedSql.push(query)
+        let args: unknown[] = []
+        const statement = {
+          query,
+          args,
+          bind(...values: unknown[]) { args = values; statement.args = values; return statement },
+          async all() {
+            const result = await testDb.client.execute({ sql: query, args: args as never[] })
+            return { results: result.rows }
+          },
+          async run() {
+            const result = await testDb.client.execute({ sql: query, args: args as never[] })
+            return { success: true, results: result.rows, meta: result }
+          },
+          async raw() {
+            const result = await testDb.client.execute({ sql: query, args: args as never[] })
+            return result.rows.map(row => Object.values(row))
+          },
+        }
+        return statement
+      },
+      async batch(statements: Array<{ query: string; args: unknown[] }>) {
+        if (!injectedConcurrentEdit) {
+          injectedConcurrentEdit = true
+          await testDb.client.execute({
+            sql: 'UPDATE themes SET name = ? WHERE id = ?',
+            args: ['Concurrent name', theme!.id],
+          })
+        }
+        const results = await testDb.client.batch(statements.map(statement => ({
+          sql: statement.query,
+          args: statement.args as never[],
+        })))
+        return results.map(result => ({ success: true, results: result.rows, meta: result }))
+      },
+    }
+    testDb = { ...testDb, db: drizzleD1(d1 as never, { schema: testDb.schema }) as never }
+
+    const applyEvent = apiEvent(3, ['apply:approved-theme-proposals'])
+    applyEvent.params.id = String(created.data.id)
+    await expect(applyProposalRoute(applyEvent)).rejects.toThrow('Theme state or slug changed before atomic application')
+    expect(injectedConcurrentEdit).toBe(true)
+    expect(preparedSql.some(query => query.includes('json_each') && query.includes('base_snapshot'))).toBe(true)
+
+    const currentTheme = await testDb.db.select().from(testDb.schema.themes).where(eq(testDb.schema.themes.id, theme!.id)).get()
+    expect(currentTheme?.name).toBe('Concurrent name')
+    const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
+    expect(proposal?.status).toBe('conflicted')
+    expect(proposal?.applicationId).toBeNull()
   })
 
   it('refuses applications to published themes with an auditable terminal conflict', async () => {

@@ -10,6 +10,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 export type TestDb = {
   db: ReturnType<typeof drizzle>
   schema: typeof schema
+  client: ReturnType<typeof createClient>
 }
 
 export function createTestDb(): TestDb {
@@ -26,7 +27,7 @@ export function createTestDb(): TestDb {
 
   const db = drizzle(client)
 
-  return { db, schema }
+  return { db, schema, client }
 }
 
 export function seedUser(db: TestDb['db'], overrides?: Partial<typeof schema.users.$inferInsert>) {
