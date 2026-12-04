@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { sha256 } from '@noble/hashes/sha2.js'
-import { eq, sql } from 'drizzle-orm'
+import { eq, sql, type SQL } from 'drizzle-orm'
 import { db, schema } from 'hub:db'
 
 export const themeLanguages = ['en', 'fr', 'es', 'de', 'it', 'pt', 'ru', 'ja', 'zh', 'la'] as const
@@ -219,6 +219,49 @@ export function toPublicThemeSnapshot(snapshot: ThemeProposalSnapshot) {
     filters: [...snapshot.filters].sort((a, b) => `${a.type}:${a.value.toLowerCase()}`.localeCompare(`${b.type}:${b.value.toLowerCase()}`))
       .map(({ type, value, matchMode }) => ({ type, value, match_mode: matchMode })),
   }
+}
+
+export function themeSnapshotCasCondition(themeId: number, snapshot: SQL, requireDraft = false) {
+  return sql`EXISTS (SELECT 1 FROM themes t WHERE t.id = ${themeId}
+    AND t.slug IS json_extract(${snapshot}, '$.theme.slug')
+    AND t.name IS json_extract(${snapshot}, '$.theme.name')
+    AND t.description IS json_extract(${snapshot}, '$.theme.description')
+    AND t.language IS json_extract(${snapshot}, '$.theme.language')
+    AND ${requireDraft ? sql`t.publication_status IS 'draft'` : sql`t.publication_status IS json_extract(${snapshot}, '$.theme.publicationStatus')`}
+    AND t.home_is_active IS json_extract(${snapshot}, '$.theme.homeIsActive')
+    AND t.social_is_active IS json_extract(${snapshot}, '$.theme.socialIsActive')
+    AND t.is_default IS json_extract(${snapshot}, '$.theme.isDefault')
+    AND t.scheduled_start IS json_extract(${snapshot}, '$.theme.scheduledStartRaw')
+    AND t.scheduled_end IS json_extract(${snapshot}, '$.theme.scheduledEndRaw')
+    AND t.priority IS json_extract(${snapshot}, '$.theme.priority')
+    AND t.updated_at IS json_extract(${snapshot}, '$.theme.updatedAtRaw')
+    AND (SELECT count(*) FROM theme_content_filters WHERE theme_id = ${themeId})
+      = json_array_length(json_extract(${snapshot}, '$.filters'))
+    AND NOT EXISTS (
+      SELECT 1 FROM (
+        SELECT json_extract(expected.value, '$.type') AS type,
+          json_extract(expected.value, '$.value') AS value,
+          json_extract(expected.value, '$.matchMode') AS match_mode,
+          count(*) AS expected_count
+        FROM json_each(json_extract(${snapshot}, '$.filters')) expected
+        GROUP BY type, value, match_mode
+      ) expected_group
+      WHERE expected_group.expected_count != (
+        SELECT count(*) FROM theme_content_filters f WHERE f.theme_id = ${themeId}
+          AND f.type IS expected_group.type AND f.value IS expected_group.value
+          AND f.match_mode IS expected_group.match_mode)
+    )
+    AND (SELECT count(*) FROM theme_translations WHERE theme_id = ${themeId})
+      = json_array_length(json_extract(${snapshot}, '$.translations'))
+    AND NOT EXISTS (
+      SELECT 1 FROM json_each(json_extract(${snapshot}, '$.translations')) expected
+      WHERE NOT EXISTS (SELECT 1 FROM theme_translations tr WHERE tr.theme_id = ${themeId}
+        AND tr.language IS json_extract(expected.value, '$.language')
+        AND tr.name IS json_extract(expected.value, '$.name')
+        AND tr.description IS json_extract(expected.value, '$.description')
+        AND tr.home_copy IS json_extract(expected.value, '$.homeCopyRaw'))
+    )
+  )`
 }
 
 export async function readThemeProposalSnapshot(themeId: number): Promise<ThemeProposalSnapshot | null> {

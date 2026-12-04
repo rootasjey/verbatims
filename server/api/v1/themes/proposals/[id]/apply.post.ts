@@ -2,7 +2,7 @@ import { and, eq, gt, ne, sql } from 'drizzle-orm'
 import { db, schema } from 'hub:db'
 import { requireExplicitApiPermission } from '~~/server/utils/api-key'
 import { requestAuditId, writeThemeProposalAudit } from '~~/server/utils/theme-proposal-audit'
-import { digestCanonical, type ThemeProposalContent, type ThemeProposalSnapshot } from '~~/server/utils/theme-proposal'
+import { digestCanonical, themeSnapshotCasCondition, type ThemeProposalContent, type ThemeProposalSnapshot } from '~~/server/utils/theme-proposal'
 
 export default defineEventHandler(async (event) => {
   const api = event.context.api
@@ -151,46 +151,8 @@ function proposalThemeWriteGate(proposalId: number, applicationId: string, theme
 }
 
 function snapshotCasCondition(proposalId: number, themeId: number) {
-  return sql`EXISTS (SELECT 1 FROM themes t WHERE t.id = ${themeId}
-    AND t.slug IS json_extract(theme_proposals.base_snapshot, '$.theme.slug')
-    AND t.name IS json_extract(theme_proposals.base_snapshot, '$.theme.name')
-    AND t.description IS json_extract(theme_proposals.base_snapshot, '$.theme.description')
-    AND t.language IS json_extract(theme_proposals.base_snapshot, '$.theme.language')
-    AND t.publication_status IS 'draft'
-    AND t.home_is_active IS json_extract(theme_proposals.base_snapshot, '$.theme.homeIsActive')
-    AND t.social_is_active IS json_extract(theme_proposals.base_snapshot, '$.theme.socialIsActive')
-    AND t.is_default IS json_extract(theme_proposals.base_snapshot, '$.theme.isDefault')
-    AND t.scheduled_start IS json_extract(theme_proposals.base_snapshot, '$.theme.scheduledStartRaw')
-    AND t.scheduled_end IS json_extract(theme_proposals.base_snapshot, '$.theme.scheduledEndRaw')
-    AND t.priority IS json_extract(theme_proposals.base_snapshot, '$.theme.priority')
-    AND t.updated_at IS json_extract(theme_proposals.base_snapshot, '$.theme.updatedAtRaw')
-    AND (SELECT count(*) FROM theme_content_filters WHERE theme_id = ${themeId})
-      = json_array_length(json_extract(theme_proposals.base_snapshot, '$.filters'))
-    AND NOT EXISTS (
-      SELECT 1 FROM (
-        SELECT json_extract(expected.value, '$.type') AS type,
-          json_extract(expected.value, '$.value') AS value,
-          json_extract(expected.value, '$.matchMode') AS match_mode,
-          count(*) AS expected_count
-        FROM json_each(json_extract(theme_proposals.base_snapshot, '$.filters')) expected
-        GROUP BY type, value, match_mode
-      ) expected_group
-      WHERE expected_group.expected_count != (
-        SELECT count(*) FROM theme_content_filters f WHERE f.theme_id = ${themeId}
-          AND f.type IS expected_group.type AND f.value IS expected_group.value
-          AND f.match_mode IS expected_group.match_mode)
-    )
-    AND (SELECT count(*) FROM theme_translations WHERE theme_id = ${themeId})
-      = json_array_length(json_extract(theme_proposals.base_snapshot, '$.translations'))
-    AND NOT EXISTS (
-      SELECT 1 FROM json_each(json_extract(theme_proposals.base_snapshot, '$.translations')) expected
-      WHERE NOT EXISTS (SELECT 1 FROM theme_translations tr WHERE tr.theme_id = ${themeId}
-        AND tr.language IS json_extract(expected.value, '$.language')
-        AND tr.name IS json_extract(expected.value, '$.name')
-        AND tr.description IS json_extract(expected.value, '$.description')
-        AND tr.home_copy IS json_extract(expected.value, '$.homeCopyRaw'))
-    )
-  ) AND EXISTS (SELECT 1 FROM theme_proposals p WHERE p.id = ${proposalId} AND p.base_snapshot IS NOT NULL)`
+  return sql`${themeSnapshotCasCondition(themeId, sql`theme_proposals.base_snapshot`, true)}
+    AND EXISTS (SELECT 1 FROM theme_proposals p WHERE p.id = ${proposalId} AND p.base_snapshot IS NOT NULL)`
 }
 
 function createThemeSelect(proposalId: number, applicationId: string, slug: string, content: ThemeProposalContent, appliedAt: Date) {

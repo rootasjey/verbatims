@@ -1,8 +1,8 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { db, schema } from 'hub:db'
 import { requireApiPermission } from '~~/server/utils/api-key'
-import { buildThemeProposalDiff, digestCanonical, normalizeContent, readThemeProposalSnapshot, themeProposalSchema, toPublicThemeSnapshot } from '~~/server/utils/theme-proposal'
-import { requestAuditId } from '~~/server/utils/theme-proposal-audit'
+import { buildThemeProposalDiff, digestCanonical, normalizeContent, readThemeProposalSnapshot, themeProposalSchema, themeSnapshotCasCondition, toPublicThemeSnapshot } from '~~/server/utils/theme-proposal'
+import { requestAuditId, writeThemeProposalAudit } from '~~/server/utils/theme-proposal-audit'
 
 defineRouteMeta({ openAPI: { summary: 'Create immutable theme proposal', tags: ['Themes'], security: [{ apiKey: ['propose:theme-proposals'] }] } })
 
@@ -43,10 +43,16 @@ export default defineEventHandler(async (event) => {
   if (!latest && supersedesId !== null) throwServer(400, 'supersedes_id does not belong to an existing proposal for this target')
   if (supersedesId !== null) {
     const previous = await db.select({ id: schema.themeProposals.id, operation: schema.themeProposals.operation,
-      themeId: schema.themeProposals.themeId, slug: schema.themeProposals.slug })
+      themeId: schema.themeProposals.themeId, slug: schema.themeProposals.slug, proposedBy: schema.themeProposals.proposedBy })
       .from(schema.themeProposals).where(eq(schema.themeProposals.id, supersedesId)).get()
     if (!previous || previous.operation !== input.operation || previous.themeId !== themeId || previous.slug !== slug) {
       throwServer(400, 'supersedes_id must identify the previous proposal for this target')
+    }
+    if (previous.proposedBy !== api.userId && !['moderator', 'admin'].includes(api.userRole)) {
+      await writeThemeProposalAudit({ proposalId: supersedesId, action: 'proposal_superseded', outcome: 'denied',
+        actorUserId: api.userId, apiKeyId: api.id, requestId: requestAuditId(event),
+        reason: 'Only the original proposer or a moderator/admin may supersede this proposal' })
+      throwServer(403, 'Only the original proposer or a moderator/admin may supersede this proposal')
     }
   }
 
@@ -67,17 +73,24 @@ export default defineEventHandler(async (event) => {
   }
   const digest = digestCanonical(payload)
   const requestId = requestAuditId(event)
+  const baseSnapshotJson = baseSnapshot ? JSON.stringify(baseSnapshot) : null
+  const insertGuard = input.operation === 'update'
+    ? themeSnapshotCasCondition(themeId!, sql`${baseSnapshotJson}`)
+    : sql`NOT EXISTS (SELECT 1 FROM themes WHERE slug = ${slug})`
+  const createdTimestamp = Math.floor(createdAt.getTime() / 1000)
+  const expiresTimestamp = Math.floor(expiresAt.getTime() / 1000)
 
   const statements: [any, ...any[]] = [
-    db.insert(schema.themeProposals).values({
-      operation: input.operation, themeId, slug, supersedesId, baseSnapshot: baseSnapshot ? JSON.stringify(baseSnapshot) : null,
-      payload: JSON.stringify(payload), digest, proposedBy: api.userId, apiKeyId: api.id,
-      status: 'pending', createdAt, expiresAt,
-    }).returning({ id: schema.themeProposals.id }),
+    db.insert(schema.themeProposals).select(sql`SELECT NULL, ${input.operation}, ${themeId}, ${slug}, ${supersedesId},
+      ${baseSnapshotJson}, ${JSON.stringify(payload)}, ${digest}, ${api.userId}, ${api.id}, 'pending',
+      ${createdTimestamp}, ${expiresTimestamp}, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+      WHERE ${insertGuard}`).returning({ id: schema.themeProposals.id }),
   ]
   if (supersedesId !== null) {
     statements.push(db.update(schema.themeProposals).set({ status: 'conflicted', failureReason: 'Superseded by a newer proposal version' })
-      .where(and(eq(schema.themeProposals.id, supersedesId), inArray(schema.themeProposals.status, ['pending', 'approved']))))
+      .where(and(eq(schema.themeProposals.id, supersedesId), inArray(schema.themeProposals.status, ['pending', 'approved']),
+        sql`EXISTS (SELECT 1 FROM theme_proposals current WHERE current.digest = ${digest}
+          AND current.proposed_by = ${api.userId} AND current.supersedes_id = ${supersedesId})`)))
     statements.push(db.insert(schema.themeProposalAudit).select(sql`SELECT NULL, previous.id, 'proposal_superseded', 'succeeded', previous.digest,
       ${api.userId}, ${api.id}, ${requestId}, NULL, 'Superseded by proposal #' || current.id, unixepoch()
       FROM theme_proposals current JOIN theme_proposals previous ON previous.id = current.supersedes_id
@@ -90,7 +103,14 @@ export default defineEventHandler(async (event) => {
   const results = await db.batch(statements)
 
   const created = (results[0] as Array<{ id: number }> | undefined)?.[0]
-  if (!created?.id) throwServer(500, 'Theme proposal was not recorded')
+  if (!created?.id) {
+    const reason = input.operation === 'update'
+      ? 'Theme changed while the proposal was being recorded'
+      : 'Theme slug was created while the proposal was being recorded'
+    await writeThemeProposalAudit({ action: 'proposal_creation', outcome: 'conflicted', actorUserId: api.userId,
+      apiKeyId: api.id, requestId, reason })
+    throwServer(409, reason)
+  }
 
   setResponseStatus(event, 201)
   return { success: true, data: { id: created.id, operation: input.operation, slug,
