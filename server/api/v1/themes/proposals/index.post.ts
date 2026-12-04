@@ -35,20 +35,17 @@ export default defineEventHandler(async (event) => {
   const targetCondition = themeId == null
     ? eq(schema.themeProposals.slug, slug)
     : eq(schema.themeProposals.themeId, themeId)
-  const latest = await db.select({ id: schema.themeProposals.id }).from(schema.themeProposals)
-    .where(and(eq(schema.themeProposals.operation, input.operation), targetCondition))
+  const latest = await db.select({ id: schema.themeProposals.id, status: schema.themeProposals.status,
+    proposedBy: schema.themeProposals.proposedBy }).from(schema.themeProposals)
+    .where(and(eq(schema.themeProposals.operation, input.operation), targetCondition,
+      inArray(schema.themeProposals.status, ['pending', 'approved'])))
     .orderBy(desc(schema.themeProposals.id)).get()
   const supersedesId = input.supersedes_id ?? null
-  if (latest && latest.id !== supersedesId) throwServer(409, 'A new proposal must supersede the latest proposal for this target')
-  if (!latest && supersedesId !== null) throwServer(400, 'supersedes_id does not belong to an existing proposal for this target')
+  if (latest && latest.id !== supersedesId) throwServer(409, 'A new proposal must supersede the active proposal for this target')
+  if (!latest && supersedesId !== null) throwServer(400, 'supersedes_id must identify an active proposal for this target')
   if (supersedesId !== null) {
-    const previous = await db.select({ id: schema.themeProposals.id, operation: schema.themeProposals.operation,
-      themeId: schema.themeProposals.themeId, slug: schema.themeProposals.slug, proposedBy: schema.themeProposals.proposedBy })
-      .from(schema.themeProposals).where(eq(schema.themeProposals.id, supersedesId)).get()
-    if (!previous || previous.operation !== input.operation || previous.themeId !== themeId || previous.slug !== slug) {
-      throwServer(400, 'supersedes_id must identify the previous proposal for this target')
-    }
-    if (previous.proposedBy !== api.userId && !['moderator', 'admin'].includes(api.userRole)) {
+    if (!latest || latest.id !== supersedesId) throwServer(400, 'supersedes_id must identify the active proposal for this target')
+    if (latest.proposedBy !== api.userId && !['moderator', 'admin'].includes(api.userRole)) {
       await writeThemeProposalAudit({ proposalId: supersedesId, action: 'proposal_superseded', outcome: 'denied',
         actorUserId: api.userId, apiKeyId: api.id, requestId: requestAuditId(event),
         reason: 'Only the original proposer or a moderator/admin may supersede this proposal' })

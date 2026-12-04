@@ -414,6 +414,13 @@
       "when": 1796400000000,
       "tag": "0070_theme_proposal_workflow",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1796400001000,
+      "tag": "0071_allow_independent_theme_proposals",
+      "breakpoints": true
     }
   ]
 }

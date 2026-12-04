@@ -42,6 +42,7 @@ export async function createTestDbWithThemeProposalMigration(): Promise<TestDb> 
     .join('\n')
   await client.executeMultiple(baseline)
   await client.executeMultiple(readFileSync(resolve(__dirname, '../../db/migrations/sqlite/0070_theme_proposal_workflow.sql'), 'utf-8'))
+  await client.executeMultiple(readFileSync(resolve(__dirname, '../../db/migrations/sqlite/0071_allow_independent_theme_proposals.sql'), 'utf-8'))
 
   return { db: drizzle(client), schema, client }
 }

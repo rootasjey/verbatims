@@ -263,6 +263,98 @@ describe('restricted theme proposal workflow', () => {
     expect(proposals[0]?.status).toBe('applied')
   })
 
+  it.each(['rejected', 'expired', 'revoked', 'conflicted', 'applied', 'failed'] as const)(
+    'allows a different proposer to submit against the current snapshot after a %s proposal', async (terminalStatus) => {
+      testDb = await createTestDbWithThemeProposalMigration()
+      await seedUser(testDb.db, { id: 1 })
+      await seedUser(testDb.db, { id: 3, email: 'next-proposer@test.cc' })
+      await seedUser(testDb.db, { id: 4, email: 'applier@test.cc' })
+      if (terminalStatus === 'rejected') await seedUser(testDb.db, { id: 2, email: 'reviewer@test.cc', role: 'moderator' })
+      const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: `terminal-${terminalStatus}`, name: 'Before' })
+        .returning({ id: testDb.schema.themes.id })
+      const readBase = async () => {
+        const event = apiEvent(3, ['read:themes'])
+        event.params.id = String(theme!.id)
+        return (await getAuditRoute(event)).data.base_digest as string
+      }
+      const first = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+        { theme_id: theme!.id, base_digest: await readBase() }, 'update', proposalContent('First proposer'),
+      )))
+
+      if (terminalStatus === 'rejected') {
+        await decideProposalRoute(moderatorEvent(2, 'moderator', first.data.id, {
+          decision: 'rejected', digest: first.data.digest, reason: 'Editorial scope declined.',
+        }))
+      } else if (terminalStatus === 'revoked') {
+        await approve(first.data.id)
+        await decideProposalRoute(moderatorEvent(2, 'moderator', first.data.id, {
+          decision: 'revoked', digest: first.data.digest, reason: 'Approval withdrawn.',
+        }))
+      } else if (terminalStatus === 'applied') {
+        await approve(first.data.id)
+        const applyEvent = apiEvent(4, ['apply:approved-theme-proposals'])
+        applyEvent.params.id = String(first.data.id)
+        await applyProposalRoute(applyEvent)
+      } else {
+        await testDb.db.update(testDb.schema.themeProposals)
+          .set({ status: terminalStatus, failureReason: `Test terminal state: ${terminalStatus}` })
+          .where(eq(testDb.schema.themeProposals.id, first.data.id)).run()
+      }
+
+      const second = await createProposalRoute(apiEvent(3, ['propose:theme-proposals'], proposalBody(
+        { theme_id: theme!.id, base_digest: await readBase() }, 'update', proposalContent('Independent proposal'),
+      )))
+
+      expect(second.data).toMatchObject({ status: 'pending', supersedes_id: null })
+      const independent = await testDb.db.select().from(testDb.schema.themeProposals)
+        .where(eq(testDb.schema.themeProposals.id, second.data.id)).get()
+      expect(independent?.proposedBy).toBe(3)
+      const original = await testDb.db.select().from(testDb.schema.themeProposals)
+        .where(eq(testDb.schema.themeProposals.id, first.data.id)).get()
+      expect(original?.status).toBe(terminalStatus)
+    },
+  )
+
+  it('rejects an independent proposal while an approved proposal is being applied, then permits it on the new snapshot', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    await seedUser(testDb.db, { id: 3, email: 'independent-proposer@test.cc' })
+    const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: 'approved-independent-race', name: 'Before' })
+      .returning({ id: testDb.schema.themes.id })
+    const baseEvent = apiEvent(3, ['read:themes'])
+    baseEvent.params.id = String(theme!.id)
+    const base = await getAuditRoute(baseEvent)
+    const approved = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', proposalContent('Approved change'),
+    )))
+    await approve(approved.data.id)
+
+    let independentAttemptRejected = false
+    const adapter = d1AdapterWithBatchInterception(async () => {
+      try {
+        await createProposalRoute(apiEvent(3, ['propose:theme-proposals'], proposalBody(
+          { theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', proposalContent('Concurrent change'),
+        )))
+      } catch (error) {
+        independentAttemptRejected = (error as { statusCode?: number }).statusCode === 409
+      }
+    })
+    testDb = { ...testDb, db: drizzleD1(adapter as never, { schema: testDb.schema }) as never }
+
+    const applyEvent = apiEvent(4, ['apply:approved-theme-proposals'])
+    applyEvent.params.id = String(approved.data.id)
+    await expect(applyProposalRoute(applyEvent)).resolves.toMatchObject({ result: 'applied' })
+    expect(independentAttemptRejected).toBe(true)
+
+    const refreshedBase = await getAuditRoute(baseEvent)
+    const independent = await createProposalRoute(apiEvent(3, ['propose:theme-proposals'], proposalBody(
+      { theme_id: theme!.id, base_digest: refreshedBase.data.base_digest }, 'update', proposalContent('Concurrent change'),
+    )))
+    expect(independent.data).toMatchObject({ status: 'pending', supersedes_id: null })
+    const savedIndependent = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, independent.data.id)).get()
+    expect(savedIndependent?.proposedBy).toBe(3)
+  })
+
   it('blocks approval when a replacement is created after the review read but before its batch', async () => {
     await seedUser(testDb.db, { id: 1 })
     await seedUser(testDb.db, { id: 2, email: 'reviewer@test.cc', role: 'moderator' })
