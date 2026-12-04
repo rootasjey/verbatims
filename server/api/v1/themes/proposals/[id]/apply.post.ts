@@ -1,12 +1,12 @@
 import { and, eq, gt, ne, sql } from 'drizzle-orm'
 import { db, schema } from 'hub:db'
-import { requireApiPermission } from '~~/server/utils/api-key'
+import { requireExplicitApiPermission } from '~~/server/utils/api-key'
 import { requestAuditId, writeThemeProposalAudit } from '~~/server/utils/theme-proposal-audit'
 import { digestCanonical, type ThemeProposalContent, type ThemeProposalSnapshot } from '~~/server/utils/theme-proposal'
 
 export default defineEventHandler(async (event) => {
   const api = event.context.api
-  requireApiPermission(api, 'apply:approved-theme-proposals')
+  requireExplicitApiPermission(api, 'apply:approved-theme-proposals')
   const proposalId = Number(getRouterParam(event, 'id'))
   if (!Number.isSafeInteger(proposalId) || proposalId < 1) throwServer(400, 'Invalid proposal ID')
 
@@ -159,11 +159,18 @@ function snapshotCasCondition(proposalId: number, themeId: number) {
     AND (SELECT count(*) FROM theme_content_filters WHERE theme_id = ${themeId})
       = json_array_length(json_extract(theme_proposals.base_snapshot, '$.filters'))
     AND NOT EXISTS (
-      SELECT 1 FROM json_each(json_extract(theme_proposals.base_snapshot, '$.filters')) expected
-      WHERE NOT EXISTS (SELECT 1 FROM theme_content_filters f WHERE f.theme_id = ${themeId}
-        AND f.type IS json_extract(expected.value, '$.type')
-        AND f.value IS json_extract(expected.value, '$.value')
-        AND f.match_mode IS json_extract(expected.value, '$.matchMode'))
+      SELECT 1 FROM (
+        SELECT json_extract(expected.value, '$.type') AS type,
+          json_extract(expected.value, '$.value') AS value,
+          json_extract(expected.value, '$.matchMode') AS match_mode,
+          count(*) AS expected_count
+        FROM json_each(json_extract(theme_proposals.base_snapshot, '$.filters')) expected
+        GROUP BY type, value, match_mode
+      ) expected_group
+      WHERE expected_group.expected_count != (
+        SELECT count(*) FROM theme_content_filters f WHERE f.theme_id = ${themeId}
+          AND f.type IS expected_group.type AND f.value IS expected_group.value
+          AND f.match_mode IS expected_group.match_mode)
     )
     AND (SELECT count(*) FROM theme_translations WHERE theme_id = ${themeId})
       = json_array_length(json_extract(theme_proposals.base_snapshot, '$.translations'))

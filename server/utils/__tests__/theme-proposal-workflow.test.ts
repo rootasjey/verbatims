@@ -122,6 +122,12 @@ describe('restricted theme proposal workflow', () => {
     expect(direct.data).toMatchObject({ id: older.data.id, slug: 'older-active-proposal', status: 'pending' })
   })
 
+  it('rejects wildcard-only credentials on the application endpoint', async () => {
+    const event = apiEvent(3, ['*'])
+    event.params.id = '1'
+    await expect(applyProposalRoute(event)).rejects.toMatchObject({ statusCode: 403 })
+  })
+
   it('lets moderators consult audit reads that are not tied to a proposal', async () => {
     await seedUser(testDb.db, { id: 1 })
     const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: 'audited-theme', name: 'Audited' })
@@ -164,6 +170,68 @@ describe('restricted theme proposal workflow', () => {
     const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
       .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
     expect(proposal?.status).toBe('pending')
+  })
+
+  it('does not record a losing concurrent decision as successful', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    await seedUser(testDb.db, { id: 2, email: 'losing-moderator@test.cc', role: 'moderator' })
+    await seedUser(testDb.db, { id: 3, email: 'winning-moderator@test.cc', role: 'moderator' })
+    const created = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { slug: 'concurrent-decision' }, 'create', proposalContent('Concurrent decision'),
+    )))
+    let injectedConcurrentDecision = false
+    const d1 = {
+      prepare(query: string) {
+        let args: unknown[] = []
+        const statement = {
+          query,
+          args,
+          bind(...values: unknown[]) { args = values; statement.args = values; return statement },
+          async all() {
+            const result = await testDb.client.execute({ sql: query, args: args as never[] })
+            return { results: result.rows }
+          },
+          async run() {
+            const result = await testDb.client.execute({ sql: query, args: args as never[] })
+            return { success: true, results: result.rows, meta: result }
+          },
+          async raw() {
+            const result = await testDb.client.execute({ sql: query, args: args as never[] })
+            return result.rows.map(row => Object.values(row))
+          },
+        }
+        return statement
+      },
+      async batch(statements: Array<{ query: string; args: unknown[] }>) {
+        if (!injectedConcurrentDecision) {
+          injectedConcurrentDecision = true
+          await testDb.client.execute({
+            sql: "INSERT INTO theme_proposal_decisions (proposal_id, digest, decision, decided_by, decided_at, expires_at, reason) SELECT id, digest, 'approved', 3, unixepoch(), expires_at, NULL FROM theme_proposals WHERE id = ? AND status = 'pending'",
+            args: [created.data.id],
+          })
+          await testDb.client.execute({
+            sql: "UPDATE theme_proposals SET status = 'approved', approval_digest = digest, approved_by = 3, approved_at = unixepoch() WHERE id = ? AND status = 'pending'",
+            args: [created.data.id],
+          })
+          await testDb.client.execute({
+            sql: "INSERT INTO theme_proposal_audit (proposal_id, action, outcome, digest, actor_user_id, request_id, occurred_at) SELECT id, 'approved', 'succeeded', digest, 3, 'winner-request', unixepoch() FROM theme_proposals WHERE id = ?",
+            args: [created.data.id],
+          })
+        }
+        const results = await testDb.client.batch(statements.map(statement => ({ sql: statement.query, args: statement.args as never[] })))
+        return results.map(result => ({ success: true, results: result.rows, meta: result }))
+      },
+    }
+    testDb = { ...testDb, db: drizzleD1(d1 as never, { schema: testDb.schema }) as never }
+
+    await expect(decideProposalRoute(moderatorEvent(2, 'moderator', created.data.id, {
+      decision: 'approved', digest: created.data.digest,
+    }))).rejects.toMatchObject({ statusCode: 409 })
+    expect(injectedConcurrentDecision).toBe(true)
+    const audit = await testDb.db.select().from(testDb.schema.themeProposalAudit)
+      .where(eq(testDb.schema.themeProposalAudit.proposalId, created.data.id)).all()
+    expect(audit.filter(item => item.outcome === 'succeeded' && item.actorUserId === 2)).toHaveLength(0)
+    expect(audit.some(item => item.outcome === 'succeeded' && item.actorUserId === 3 && item.requestId === 'winner-request')).toBe(true)
   })
 
   it.each(['create', 'update'] as const)('applies %s proposals with the numbered SQLite migration', async (operation) => {
@@ -419,6 +487,77 @@ describe('restricted theme proposal workflow', () => {
       .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
     expect(proposal?.status).toBe('conflicted')
     expect(proposal?.applicationId).toBeNull()
+  })
+
+  it('detects a concurrent replacement when the base snapshot has duplicate filters', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: 'duplicate-filter-cas', name: 'Before' })
+      .returning({ id: testDb.schema.themes.id })
+    await testDb.db.insert(testDb.schema.themeContentFilters).values([
+      { themeId: theme!.id, type: 'keyword', value: 'same', matchMode: 'any' },
+      { themeId: theme!.id, type: 'keyword', value: 'same', matchMode: 'any' },
+    ])
+    const auditEvent = apiEvent(1, ['read:themes'])
+    auditEvent.params.id = String(theme!.id)
+    const base = await getAuditRoute(auditEvent)
+    const content = { ...proposalContent('After'), filters: [{ type: 'keyword' as const, value: 'replacement', match_mode: 'any' as const }] }
+    const created = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', content,
+    )))
+    await approve(created.data.id)
+
+    let injectedConcurrentReplacement = false
+    const d1 = {
+      prepare(query: string) {
+        let args: unknown[] = []
+        const statement = {
+          query,
+          args,
+          bind(...values: unknown[]) { args = values; statement.args = values; return statement },
+          async all() {
+            const result = await testDb.client.execute({ sql: query, args: args as never[] })
+            return { results: result.rows }
+          },
+          async run() {
+            const result = await testDb.client.execute({ sql: query, args: args as never[] })
+            return { success: true, results: result.rows, meta: result }
+          },
+          async raw() {
+            const result = await testDb.client.execute({ sql: query, args: args as never[] })
+            return result.rows.map(row => Object.values(row))
+          },
+        }
+        return statement
+      },
+      async batch(statements: Array<{ query: string; args: unknown[] }>) {
+        if (!injectedConcurrentReplacement) {
+          injectedConcurrentReplacement = true
+          const duplicate = await testDb.client.execute({
+            sql: "SELECT id FROM theme_content_filters WHERE theme_id = ? AND type = 'keyword' AND value = 'same' LIMIT 1",
+            args: [theme!.id],
+          })
+          await testDb.client.execute({ sql: 'DELETE FROM theme_content_filters WHERE id = ?', args: [duplicate.rows[0]!.id as number] })
+          await testDb.client.execute({
+            sql: "INSERT INTO theme_content_filters (theme_id, type, value, match_mode) VALUES (?, 'keyword', 'concurrent', 'any')",
+            args: [theme!.id],
+          })
+        }
+        const results = await testDb.client.batch(statements.map(statement => ({ sql: statement.query, args: statement.args as never[] })))
+        return results.map(result => ({ success: true, results: result.rows, meta: result }))
+      },
+    }
+    testDb = { ...testDb, db: drizzleD1(d1 as never, { schema: testDb.schema }) as never }
+
+    const applyEvent = apiEvent(3, ['apply:approved-theme-proposals'])
+    applyEvent.params.id = String(created.data.id)
+    await expect(applyProposalRoute(applyEvent)).rejects.toMatchObject({ statusCode: 409 })
+    expect(injectedConcurrentReplacement).toBe(true)
+    const filters = await testDb.db.select().from(testDb.schema.themeContentFilters)
+      .where(eq(testDb.schema.themeContentFilters.themeId, theme!.id)).all()
+    expect(filters.map(filter => filter.value).sort()).toEqual(['concurrent', 'same'])
+    const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
+    expect(proposal?.status).toBe('conflicted')
   })
 
   it('refuses applications to published themes with an auditable terminal conflict', async () => {

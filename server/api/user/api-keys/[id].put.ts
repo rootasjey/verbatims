@@ -1,6 +1,6 @@
 import { db, schema } from 'hub:db'
 import { eq, and } from 'drizzle-orm'
-import { validateApiKeyPermissions } from '~~/server/utils/api-key'
+import { validateSelfManagedApiKeyPermissions } from '~~/server/utils/api-key'
 
 export default defineEventHandler(async (event) => {
   const { user } = await requireAuth(event)
@@ -34,7 +34,7 @@ export default defineEventHandler(async (event) => {
     updates.isActive = body.isActive
   }
   if (body && Object.hasOwn(body, 'permissions')) {
-    updates.permissions = JSON.stringify(validateApiKeyPermissions(body.permissions))
+    updates.permissions = JSON.stringify(validateSelfManagedApiKeyPermissions(body.permissions, user.role))
   }
   if (body && typeof body.readRateLimit === 'number' && body.readRateLimit > 0) {
     updates.readRateLimit = body.readRateLimit

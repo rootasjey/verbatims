@@ -49,6 +49,54 @@ describe('theme proposal permissions', () => {
     expect(hasApiPermission(key, 'admin:themes')).toBe(false)
     expect(hasApiPermission(key, 'apply:approved-theme-proposals')).toBe(false)
   })
+
+  it('lets moderators grant application to a dedicated standard-user key, but not self-service users', async () => {
+    const { validateSelfManagedApiKeyPermissions } = await import('../api-key')
+    expect(validateSelfManagedApiKeyPermissions(['apply:approved-theme-proposals'], 'moderator'))
+      .toEqual(['apply:approved-theme-proposals'])
+    expect(validateSelfManagedApiKeyPermissions(['apply:approved-theme-proposals'], 'admin'))
+      .toEqual(['apply:approved-theme-proposals'])
+    expect(() => validateSelfManagedApiKeyPermissions(['apply:approved-theme-proposals'], 'user')).toThrow()
+    expect(() => validateSelfManagedApiKeyPermissions(['*'], 'user')).toThrow()
+  })
+
+  it.each([
+    ['create', ['apply:approved-theme-proposals']],
+    ['create', ['*']],
+    ['update', ['apply:approved-theme-proposals']],
+    ['update', ['*']],
+  ] as const)('blocks standard-user API key %s from granting %s', async (operation, permissions) => {
+    const { seedUser, seedApiKey } = await import('./test-db')
+    await seedUser(currentDb.db, { id: 42, role: 'user' })
+    vi.stubGlobal('defineEventHandler', (handler: (event: any) => unknown) => handler)
+    vi.stubGlobal('requireAuth', async () => ({ user: { id: 42, role: 'user' } }))
+    vi.stubGlobal('readBody', async (event: any) => event.body)
+    vi.stubGlobal('getRouterParam', (event: any) => event.params?.id)
+    vi.stubGlobal('throwServer', (statusCode: number, message: string) => { throw Object.assign(new Error(message), { statusCode }) })
+    let route: (event: any) => Promise<any>
+    let keyId = 0
+    if (operation === 'create') {
+      route = (await import('../../api/user/api-keys/index.post')).default as any
+    } else {
+      keyId = (await seedApiKey(currentDb.db, { userId: 42 }).returning({ id: currentDb.schema.apiKeys.id }).get())!.id
+      route = (await import('../../api/user/api-keys/[id].put')).default as any
+    }
+    try {
+      await expect(route({ body: { name: 'Self managed', permissions }, params: { id: String(keyId) } }))
+        .rejects.toMatchObject({ statusCode: 403 })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('requires an explicit application grant even when a key has wildcard access', async () => {
+    const { requireExplicitApiPermission } = await import('../api-key')
+    const wildcardKey = { id: 1, userId: 2, name: '', keyPrefix: '', permissions: ['*'], readRateLimit: 1,
+      readWindowSec: 1, writeRateLimit: 1, writeWindowSec: 1, isActive: true, userRole: 'user', userName: null }
+    expect(() => requireExplicitApiPermission(wildcardKey, 'apply:approved-theme-proposals')).toThrow()
+    expect(() => requireExplicitApiPermission({ ...wildcardKey, permissions: ['apply:approved-theme-proposals'] },
+      'apply:approved-theme-proposals')).not.toThrow()
+  })
 })
 
 describe('generateApiKey', () => {

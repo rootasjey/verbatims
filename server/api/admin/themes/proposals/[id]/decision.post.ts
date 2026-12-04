@@ -72,7 +72,8 @@ export default defineEventHandler(async (event) => {
         ...(decision === 'approved' ? [gt(schema.themeProposals.expiresAt, now)] : []))).returning({ id: schema.themeProposals.id }),
       db.insert(schema.themeProposalAudit).select(sql`SELECT NULL, p.id, ${decision}, 'succeeded', p.digest,
         ${user.id}, NULL, ${requestId}, NULL, ${decision === 'approved' ? null : reason}, unixepoch()
-        FROM theme_proposals p WHERE p.id = ${proposalId} AND p.status = ${nextStatus} AND p.digest = ${proposal.digest}`),
+        FROM theme_proposals p WHERE p.id = ${proposalId} AND p.status = ${nextStatus} AND p.digest = ${proposal.digest}
+          AND changes() = 1`),
     ] as any)
     if (!(results[0] as Array<{ id: number }> | undefined)?.[0]?.id || !(results[1] as Array<{ id: number }> | undefined)?.[0]?.id) {
       throwServer(409, 'Theme proposal state changed before the decision was recorded')
