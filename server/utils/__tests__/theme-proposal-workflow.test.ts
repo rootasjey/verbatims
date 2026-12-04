@@ -5,6 +5,7 @@ import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import { eq } from 'drizzle-orm'
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1'
 import { createTestDb, createTestDbWithThemeProposalMigration, seedUser } from './test-db'
+import { digestCanonical } from '../theme-proposal'
 import type { TestDb } from './test-db'
 
 let testDb: TestDb
@@ -77,6 +78,43 @@ function proposalBody(target: unknown, operation: 'create' | 'update', content: 
     references: [{ title: 'Editorial brief', url: 'https://example.org/brief', locator: 'section 2' }],
     evidence: [{ claim: 'The theme fits the campaign.', url: 'https://example.org/source', locator: 'paragraph 3', excerpt: 'A sourced excerpt.' }],
   }
+}
+
+async function seedExpiredProposal(themeId: number, slug: string, status: 'pending' | 'approved') {
+  const createdAt = new Date(Date.now() - 24 * 60 * 60 * 1000)
+  const expiresAt = new Date(Date.now() - 60 * 1000)
+  const payload = {
+    schema_version: 1,
+    operation: 'update',
+    target: { theme_id: themeId, slug },
+    base_snapshot: {},
+    content: {},
+    diff: {},
+    rationale: 'Seeded expired proposal for lifecycle coverage.',
+    references: [],
+    evidence: [],
+    supersedes_id: null,
+    expires_at: expiresAt.toISOString(),
+  }
+  const digest = digestCanonical(payload)
+  const [proposal] = await testDb.db.insert(testDb.schema.themeProposals).values({
+    operation: 'update', themeId, slug, supersedesId: null, baseSnapshot: '{}', payload: JSON.stringify(payload), digest,
+    proposedBy: 1, apiKeyId: 101, status: 'pending', createdAt, expiresAt,
+  }).returning({ id: testDb.schema.themeProposals.id })
+
+  if (status === 'approved') {
+    const approvedAt = new Date(Date.now() - 12 * 60 * 60 * 1000)
+    const decisionExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000)
+    await testDb.db.insert(testDb.schema.themeProposalDecisions).values({
+      proposalId: proposal!.id, digest, decision: 'approved', decidedBy: 2, decidedAt: approvedAt,
+      expiresAt: decisionExpiresAt, reason: null,
+    }).run()
+    await testDb.db.update(testDb.schema.themeProposals).set({
+      status: 'approved', approvalDigest: digest, approvedBy: 2, approvedAt,
+    }).where(eq(testDb.schema.themeProposals.id, proposal!.id)).run()
+  }
+
+  return proposal!.id
 }
 
 function d1AdapterWithBatchInterception(beforeFirstBatch?: () => Promise<void>) {
@@ -314,6 +352,103 @@ describe('restricted theme proposal workflow', () => {
       expect(original?.status).toBe(terminalStatus)
     },
   )
+
+  it('links a correction to a rejected proposal without changing its terminal state and audits the lineage', async () => {
+    testDb = await createTestDbWithThemeProposalMigration()
+    await seedUser(testDb.db, { id: 1 })
+    await seedUser(testDb.db, { id: 2, email: 'reviewer@test.cc', role: 'moderator' })
+    const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: 'rejected-correction', name: 'Before' })
+      .returning({ id: testDb.schema.themes.id })
+    const baseEvent = apiEvent(1, ['read:themes'])
+    baseEvent.params.id = String(theme!.id)
+    const base = await getAuditRoute(baseEvent)
+    const rejected = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', proposalContent('Initial proposal'),
+    )))
+    await decideProposalRoute(moderatorEvent(2, 'moderator', rejected.data.id, {
+      decision: 'rejected', digest: rejected.data.digest, reason: 'Evidence needs correction.',
+    }))
+
+    const correction = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], {
+      ...proposalBody({ theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', proposalContent('Corrected proposal')),
+      supersedes_id: rejected.data.id,
+    }))
+
+    expect(correction.data).toMatchObject({ status: 'pending', supersedes_id: rejected.data.id })
+    const previous = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, rejected.data.id)).get()
+    expect(previous?.status).toBe('rejected')
+    const audit = await testDb.db.select().from(testDb.schema.themeProposalAudit)
+      .where(eq(testDb.schema.themeProposalAudit.proposalId, rejected.data.id)).all()
+    expect(audit.some(entry => entry.action === 'proposal_corrected' && entry.outcome === 'succeeded'
+      && entry.reason === `Corrected by proposal #${correction.data.id}`)).toBe(true)
+  })
+
+  it.each(['pending', 'approved'] as const)(
+    'expires an overdue %s proposal before permitting an independent proposal', async (status) => {
+      testDb = await createTestDbWithThemeProposalMigration()
+      await seedUser(testDb.db, { id: 1 })
+      await seedUser(testDb.db, { id: 2, email: 'reviewer@test.cc', role: 'moderator' })
+      await seedUser(testDb.db, { id: 3, email: 'independent-proposer@test.cc' })
+      const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: `expired-${status}`, name: 'Before' })
+        .returning({ id: testDb.schema.themes.id })
+      const expiredId = await seedExpiredProposal(theme!.id, `expired-${status}`, status)
+      const baseEvent = apiEvent(3, ['read:themes'])
+      baseEvent.params.id = String(theme!.id)
+      const base = await getAuditRoute(baseEvent)
+
+      const independent = await createProposalRoute(apiEvent(3, ['propose:theme-proposals'], proposalBody(
+        { theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', proposalContent('New current proposal'),
+      )))
+
+      expect(independent.data).toMatchObject({ status: 'pending', supersedes_id: null })
+      const expired = await testDb.db.select().from(testDb.schema.themeProposals)
+        .where(eq(testDb.schema.themeProposals.id, expiredId)).get()
+      expect(expired).toMatchObject({ status: 'expired', failureReason: 'Proposal expired before a new proposal was recorded' })
+      const audit = await testDb.db.select().from(testDb.schema.themeProposalAudit)
+        .where(eq(testDb.schema.themeProposalAudit.proposalId, expiredId)).all()
+      expect(audit).toHaveLength(1)
+      expect(audit[0]).toMatchObject({ action: 'expiration', outcome: 'expired', actorUserId: 3 })
+    },
+  )
+
+  it('serializes an overdue approval against an application attempt and records expiration once', async () => {
+    testDb = await createTestDbWithThemeProposalMigration()
+    await seedUser(testDb.db, { id: 1 })
+    await seedUser(testDb.db, { id: 2, email: 'reviewer@test.cc', role: 'moderator' })
+    await seedUser(testDb.db, { id: 3, email: 'independent-proposer@test.cc' })
+    const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: 'expired-application-race', name: 'Before' })
+      .returning({ id: testDb.schema.themes.id })
+    const expiredId = await seedExpiredProposal(theme!.id, 'expired-application-race', 'approved')
+    const baseEvent = apiEvent(3, ['read:themes'])
+    baseEvent.params.id = String(theme!.id)
+    const base = await getAuditRoute(baseEvent)
+
+    let applicationRejected = false
+    const adapter = d1AdapterWithBatchInterception(async () => {
+      const applyEvent = apiEvent(3, ['apply:approved-theme-proposals'])
+      applyEvent.params.id = String(expiredId)
+      try {
+        await applyProposalRoute(applyEvent)
+      } catch (error) {
+        applicationRejected = (error as { statusCode?: number }).statusCode === 409
+      }
+    })
+    testDb = { ...testDb, db: drizzleD1(adapter as never, { schema: testDb.schema }) as never }
+
+    const independent = await createProposalRoute(apiEvent(3, ['propose:theme-proposals'], proposalBody(
+      { theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', proposalContent('After expiry'),
+    )))
+
+    expect(applicationRejected).toBe(true)
+    expect(independent.data).toMatchObject({ status: 'pending', supersedes_id: null })
+    const expired = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, expiredId)).get()
+    expect(expired?.status).toBe('expired')
+    const audit = await testDb.db.select().from(testDb.schema.themeProposalAudit)
+      .where(eq(testDb.schema.themeProposalAudit.proposalId, expiredId)).all()
+    expect(audit.filter(entry => entry.action === 'expiration' && entry.outcome === 'expired')).toHaveLength(1)
+  })
 
   it('rejects an independent proposal while an approved proposal is being applied, then permits it on the new snapshot', async () => {
     await seedUser(testDb.db, { id: 1 })
