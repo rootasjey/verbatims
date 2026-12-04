@@ -30,6 +30,22 @@ export function createTestDb(): TestDb {
   return { db, schema, client }
 }
 
+export async function createTestDbWithThemeProposalMigration(): Promise<TestDb> {
+  const client = createClient({ url: ':memory:' })
+  const schemaSql = readFileSync(resolve(__dirname, '../../db/migrations/schema.sql'), 'utf-8')
+  const migrationMarker = schemaSql.indexOf('CREATE TABLE IF NOT EXISTS theme_proposals')
+  if (migrationMarker < 0) throw new Error('Theme proposal schema marker was not found')
+
+  const baseline = schemaSql.slice(0, migrationMarker)
+    .split('\n')
+    .filter(line => !line.startsWith('--') && !line.startsWith('-->'))
+    .join('\n')
+  await client.executeMultiple(baseline)
+  await client.executeMultiple(readFileSync(resolve(__dirname, '../../db/migrations/sqlite/0070_theme_proposal_workflow.sql'), 'utf-8'))
+
+  return { db: drizzle(client), schema, client }
+}
+
 export function seedUser(db: TestDb['db'], overrides?: Partial<typeof schema.users.$inferInsert>) {
   return db.insert(schema.users).values({
     email: 'test@verbatims.cc',

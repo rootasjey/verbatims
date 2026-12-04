@@ -150,6 +150,7 @@ const routeLabelKeys: Record<string, string> = {
   '/admin/social-queue': 'admin.nav.social_queue',
   '/admin/tags': 'admin.nav.tags',
   '/admin/themes': 'admin.nav.themes',
+  '/admin/theme-proposals': 'admin.nav.theme_proposals',
   '/admin/users': 'admin.nav.users',
 }
 

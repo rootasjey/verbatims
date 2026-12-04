@@ -9,9 +9,12 @@ export default defineEventHandler(async (event) => {
   const proposalId = Number(getRouterParam(event, 'id'))
   if (!Number.isSafeInteger(proposalId) || proposalId < 1) throwServer(400, 'Invalid proposal ID')
 
-  const body = await readBody<{ decision?: unknown, reason?: unknown }>(event)
+  const body = await readBody<{ decision?: unknown, digest?: unknown, reason?: unknown }>(event)
   if (!['approved', 'rejected', 'revoked'].includes(String(body?.decision))) {
     throwServer(400, 'Decision must be approved, rejected, or revoked')
+  }
+  if (typeof body.digest !== 'string' || !/^[0-9a-f]{64}$/.test(body.digest)) {
+    throwServer(400, 'The reviewed proposal digest is required')
   }
   const decision = body.decision as 'approved' | 'rejected' | 'revoked'
   const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 1000) : ''
@@ -19,6 +22,11 @@ export default defineEventHandler(async (event) => {
 
   const proposal = await db.select().from(schema.themeProposals).where(eq(schema.themeProposals.id, proposalId)).get()
   if (!proposal) throwServer(404, 'Theme proposal not found')
+  if (body.digest !== proposal.digest) {
+    await writeThemeProposalAudit({ proposalId, action: String(body.decision), outcome: 'denied', digest: proposal.digest,
+      actorUserId: user.id, requestId: requestAuditId(event), reason: 'Reviewed digest no longer matches the current proposal' })
+    throwServer(409, 'Theme proposal changed after it was reviewed; reload the proposal before deciding')
+  }
   try {
     if (digestCanonical(JSON.parse(proposal.payload)) !== proposal.digest) throw new Error('Stored proposal digest mismatch')
   } catch (error) {

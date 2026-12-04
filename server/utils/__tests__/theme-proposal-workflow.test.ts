@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1'
-import { createTestDb, seedUser } from './test-db'
+import { createTestDb, createTestDbWithThemeProposalMigration, seedUser } from './test-db'
 import type { TestDb } from './test-db'
 
 let testDb: TestDb
@@ -10,6 +10,7 @@ let getAuditRoute: (event: any) => Promise<any>
 let createProposalRoute: (event: any) => Promise<any>
 let decideProposalRoute: (event: any) => Promise<any>
 let applyProposalRoute: (event: any) => Promise<any>
+let listThemeAuditRoute: (event: any) => Promise<any>
 
 vi.mock('hub:db', async () => ({
   get db() { return testDb.db },
@@ -33,6 +34,7 @@ beforeAll(async () => {
   createProposalRoute = (await import('../../api/v1/themes/proposals/index.post')).default as any
   decideProposalRoute = (await import('../../api/admin/themes/proposals/[id]/decision.post')).default as any
   applyProposalRoute = (await import('../../api/v1/themes/proposals/[id]/apply.post')).default as any
+  listThemeAuditRoute = (await import('../../api/admin/themes/audit.get')).default as any
 })
 
 afterAll(() => vi.unstubAllGlobals())
@@ -76,10 +78,93 @@ async function approve(proposalId: number, proposerId = 1) {
   expect(proposal).toBeDefined()
   expect(proposal?.proposedBy).toBe(proposerId)
   await seedUser(testDb.db, { id: 2, email: 'moderator@test.cc', role: 'moderator' })
-  return decideProposalRoute(moderatorEvent(2, 'moderator', proposalId, { decision: 'approved' }))
+  return decideProposalRoute(moderatorEvent(2, 'moderator', proposalId, { decision: 'approved', digest: proposal!.digest }))
 }
 
 describe('restricted theme proposal workflow', () => {
+  it('lets moderators consult audit reads that are not tied to a proposal', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: 'audited-theme', name: 'Audited' })
+      .returning({ id: testDb.schema.themes.id })
+    const readEvent = apiEvent(1, ['read:themes'])
+    readEvent.params.id = String(theme!.id)
+    await getAuditRoute(readEvent)
+
+    const history = await listThemeAuditRoute(moderatorEvent(2, 'moderator', 0, undefined))
+    expect(history.data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ action: 'read_theme', proposal_id: null, actor_user_id: 1, api_key_id: 101 }),
+    ]))
+  })
+
+  it('keeps audit pagination stable while audit reads append new records', async () => {
+    await testDb.db.insert(testDb.schema.themeProposalAudit).values([
+      { action: 'first_event', outcome: 'succeeded' },
+      { action: 'second_event', outcome: 'succeeded' },
+    ])
+    const firstPageEvent = moderatorEvent(2, 'moderator', 0, undefined)
+    firstPageEvent.query = { limit: '1' }
+    const firstPage = await listThemeAuditRoute(firstPageEvent)
+    expect(firstPage.data[0]?.action).toBe('second_event')
+    expect(firstPage.pagination).toMatchObject({ has_more: true, next_cursor: firstPage.data[0].id })
+
+    const nextPageEvent = moderatorEvent(2, 'moderator', 0, undefined)
+    nextPageEvent.query = { limit: '1', before: String(firstPage.pagination.next_cursor) }
+    const nextPage = await listThemeAuditRoute(nextPageEvent)
+    expect(nextPage.data[0]?.action).toBe('first_event')
+  })
+
+  it('refuses a human decision when the reviewed digest is stale', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    const created = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { slug: 'stale-review' }, 'create', proposalContent('Stale review'),
+    )))
+    await expect(decideProposalRoute(moderatorEvent(2, 'moderator', created.data.id, {
+      decision: 'approved', digest: '0'.repeat(64),
+    }))).rejects.toThrow('Theme proposal changed after it was reviewed')
+    const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
+    expect(proposal?.status).toBe('pending')
+  })
+
+  it.each(['create', 'update'] as const)('applies %s proposals with the numbered SQLite migration', async (operation) => {
+    testDb = await createTestDbWithThemeProposalMigration()
+    await seedUser(testDb.db, { id: 1 })
+
+    let target: { slug: string } | { theme_id: number; base_digest: string }
+    let slug: string
+    if (operation === 'update') {
+      const [theme] = await testDb.db.insert(testDb.schema.themes)
+        .values({ slug: 'numbered-migration-theme', name: 'Before' })
+        .returning({ id: testDb.schema.themes.id })
+      const auditEvent = apiEvent(1, ['read:themes'])
+      auditEvent.params.id = String(theme!.id)
+      const base = await getAuditRoute(auditEvent)
+      target = { theme_id: theme!.id, base_digest: base.data.base_digest }
+      slug = 'numbered-migration-theme'
+    } else {
+      target = { slug: 'numbered-migration-theme' }
+      slug = target.slug
+    }
+
+    const created = await createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      target, operation, proposalContent('Numbered migration review'),
+    )))
+    await approve(created.data.id)
+    const applyEvent = apiEvent(3, ['apply:approved-theme-proposals'])
+    applyEvent.params.id = String(created.data.id)
+
+    await expect(applyProposalRoute(applyEvent)).resolves.toMatchObject({ result: 'applied' })
+    const theme = await testDb.db.select().from(testDb.schema.themes).where(eq(testDb.schema.themes.slug, slug)).get()
+    const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
+    const audit = await testDb.db.select().from(testDb.schema.themeProposalAudit)
+      .where(eq(testDb.schema.themeProposalAudit.proposalId, created.data.id)).all()
+
+    expect(theme?.name).toBe('Numbered migration review')
+    expect(proposal?.status).toBe('applied')
+    expect(audit.find(item => item.action === 'applied')?.applicationId).toBe(proposal?.applicationId)
+  })
+
   it('returns only audit fields and a digest usable for a base-state check', async () => {
     await seedUser(testDb.db, { id: 1 })
     await expect(listAuditRoute(apiEvent(1, ['read']))).rejects.toMatchObject({ statusCode: 403 })
@@ -179,14 +264,18 @@ describe('restricted theme proposal workflow', () => {
       { slug: 'revoked-theme' }, 'create', proposalContent('Revoked theme'),
     )))
     await approve(created.data.id)
-    await decideProposalRoute(moderatorEvent(2, 'moderator', created.data.id, { decision: 'revoked', reason: 'Campaign withdrawn.' }))
+    const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
+    await decideProposalRoute(moderatorEvent(2, 'moderator', created.data.id, {
+      decision: 'revoked', digest: proposal!.digest, reason: 'Campaign withdrawn.',
+    }))
 
     const applyEvent = apiEvent(3, ['apply:approved-theme-proposals'])
     applyEvent.params.id = String(created.data.id)
     await expect(applyProposalRoute(applyEvent)).rejects.toThrow('A current human approval for this exact proposal is required')
-    const proposal = await testDb.db.select().from(testDb.schema.themeProposals)
+    const revokedProposal = await testDb.db.select().from(testDb.schema.themeProposals)
       .where(eq(testDb.schema.themeProposals.id, created.data.id)).get()
-    expect(proposal?.status).toBe('revoked')
+    expect(revokedProposal?.status).toBe('revoked')
     expect(await testDb.db.select().from(testDb.schema.themes).where(eq(testDb.schema.themes.slug, 'revoked-theme')).all()).toHaveLength(0)
   })
 

@@ -85,7 +85,7 @@ BEGIN
     THEN RAISE(ABORT, 'Current human approval is required') END;
   SELECT CASE WHEN NOT EXISTS (
     SELECT 1 FROM theme_proposal_audit a
-    WHERE a.proposal_id = NEW.id AND a.action = 'applied' AND a.request_id = NEW.application_id
+    WHERE a.proposal_id = NEW.id AND a.action = 'applied' AND a.application_id = NEW.application_id
   ) THEN RAISE(ABORT, 'Applied theme proposal audit record is missing') END;
   SELECT CASE WHEN NOT EXISTS (
     SELECT 1 FROM themes t WHERE t.slug = NEW.slug AND t.updated_at = NEW.applied_at

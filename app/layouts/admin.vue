@@ -356,6 +356,7 @@ const adminNavGroups = computed<AdminNavGroup[]>(() => [
       { to: '/admin/references', label: String($t('admin.nav.references')), count: referencesCount.value },
       { to: '/admin/tags', label: String($t('admin.nav.tags')), count: tagsCount.value },
       { to: '/admin/themes', label: String($t('admin.nav.themes')), count: themesCount.value },
+      { to: '/admin/theme-proposals', label: String($t('admin.nav.theme_proposals')) },
     ],
   },
   {

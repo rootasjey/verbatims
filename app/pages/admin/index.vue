@@ -48,6 +48,10 @@
               <span class="flex items-center gap-3"><NIcon name="i-ph-palette" class="h-5 w-5 text-gray-500" />{{ $t('action_manage_themes') }}</span>
               <NIcon name="i-ph-arrow-up-right" class="h-4 w-4 text-gray-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
             </NuxtLink>
+            <NuxtLink to="/admin/theme-proposals" class="group flex min-h-12 items-center justify-between gap-4 py-3 text-base text-gray-800 transition-colors hover:text-gray-500 dark:text-gray-200 dark:hover:text-gray-400">
+              <span class="flex items-center gap-3"><NIcon name="i-ph-clipboard-text" class="h-5 w-5 text-gray-500" />{{ $t('action_review_theme_proposals') }}</span>
+              <NIcon name="i-ph-arrow-up-right" class="h-4 w-4 text-gray-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+            </NuxtLink>
             <NuxtLink to="/admin/authors" class="group flex min-h-12 items-center justify-between gap-4 py-3 text-base text-gray-800 transition-colors hover:text-gray-500 dark:text-gray-200 dark:hover:text-gray-400">
               <span class="flex items-center gap-3"><NIcon name="i-ph-user" class="h-5 w-5 text-gray-500" />{{ $t('admin.nav.authors') }}</span>
               <NIcon name="i-ph-arrow-up-right" class="h-4 w-4 text-gray-400 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
