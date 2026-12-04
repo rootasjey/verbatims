@@ -31,7 +31,15 @@ const filterSchema = z.object({
   type: z.enum(['keyword', 'tag_name', 'author_name', 'reference_name', 'author_id', 'reference_id', 'language']),
   value: z.string().trim().min(1).max(200),
   match_mode: z.enum(['any', 'all']),
-}).strict()
+}).strict().superRefine((filter, context) => {
+  if ((filter.type === 'author_id' || filter.type === 'reference_id')
+    && (!/^[1-9]\d*$/.test(filter.value) || !Number.isSafeInteger(Number(filter.value)))) {
+    context.addIssue({ code: 'custom', path: ['value'], message: 'Filter IDs must be positive safe integers' })
+  }
+  if (filter.type === 'language' && !themeLanguages.includes(filter.value as typeof themeLanguages[number])) {
+    context.addIssue({ code: 'custom', path: ['value'], message: 'Language filters must use a supported theme language' })
+  }
+})
 
 const contentSchema = z.object({
   name: z.string().trim().min(1).max(120),

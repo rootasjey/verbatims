@@ -1,4 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import { eq } from 'drizzle-orm'
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1'
 import { createTestDb, createTestDbWithThemeProposalMigration, seedUser } from './test-db'
@@ -11,6 +14,8 @@ let createProposalRoute: (event: any) => Promise<any>
 let decideProposalRoute: (event: any) => Promise<any>
 let applyProposalRoute: (event: any) => Promise<any>
 let listThemeAuditRoute: (event: any) => Promise<any>
+let listProposalsRoute: (event: any) => Promise<any>
+let getProposalRoute: (event: any) => Promise<any>
 
 vi.mock('hub:db', async () => ({
   get db() { return testDb.db },
@@ -35,6 +40,8 @@ beforeAll(async () => {
   decideProposalRoute = (await import('../../api/admin/themes/proposals/[id]/decision.post')).default as any
   applyProposalRoute = (await import('../../api/v1/themes/proposals/[id]/apply.post')).default as any
   listThemeAuditRoute = (await import('../../api/admin/themes/audit.get')).default as any
+  listProposalsRoute = (await import('../../api/admin/themes/proposals.get')).default as any
+  getProposalRoute = (await import('../../api/admin/themes/proposals/[id].get')).default as any
 })
 
 afterAll(() => vi.unstubAllGlobals())
@@ -82,6 +89,39 @@ async function approve(proposalId: number, proposerId = 1) {
 }
 
 describe('restricted theme proposal workflow', () => {
+  it('compiles the moderator proposal review page template', () => {
+    const filename = resolve(process.cwd(), 'app/pages/admin/theme-proposals.vue')
+    const { descriptor, errors } = parse(readFileSync(filename, 'utf8'), { filename })
+    expect(errors).toEqual([])
+    const script = compileScript(descriptor, { id: 'theme-proposal-review' })
+    const compiled = compileTemplate({ source: descriptor.template!.content, filename, id: 'theme-proposal-review',
+      compilerOptions: { bindingMetadata: script.bindings } })
+    expect(compiled.errors).toEqual([])
+  })
+
+  it('paginates active proposals and opens older proposals by ID', async () => {
+    await seedUser(testDb.db, { id: 1 })
+    const create = async (slug: string) => createProposalRoute(apiEvent(1, ['propose:theme-proposals'], proposalBody(
+      { slug }, 'create', proposalContent(slug),
+    )))
+    const older = await create('older-active-proposal')
+    const newer = await create('newer-active-proposal')
+
+    const firstPageEvent = moderatorEvent(2, 'moderator', 0, undefined)
+    firstPageEvent.query = { limit: '1', status: 'active' }
+    const firstPage = await listProposalsRoute(firstPageEvent)
+    expect(firstPage.data.map((item: any) => item.id)).toEqual([newer.data.id])
+    expect(firstPage.pagination).toMatchObject({ has_more: true, next_cursor: newer.data.id })
+
+    const nextPageEvent = moderatorEvent(2, 'moderator', 0, undefined)
+    nextPageEvent.query = { limit: '1', status: 'active', before: String(firstPage.pagination.next_cursor) }
+    const nextPage = await listProposalsRoute(nextPageEvent)
+    expect(nextPage.data.map((item: any) => item.id)).toEqual([older.data.id])
+
+    const direct = await getProposalRoute(moderatorEvent(2, 'moderator', older.data.id, undefined))
+    expect(direct.data).toMatchObject({ id: older.data.id, slug: 'older-active-proposal', status: 'pending' })
+  })
+
   it('lets moderators consult audit reads that are not tied to a proposal', async () => {
     await seedUser(testDb.db, { id: 1 })
     const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: 'audited-theme', name: 'Audited' })
@@ -194,6 +234,17 @@ describe('restricted theme proposal workflow', () => {
     const invalid = proposalBody({ slug: 'new-theme' }, 'create', proposalContent('New theme'))
     invalid.evidence = []
     await expect(createProposalRoute(apiEvent(1, ['propose:theme-proposals'], invalid))).rejects.toThrow()
+
+    for (const filter of [
+      { type: 'author_id', value: 'abc', match_mode: 'any' },
+      { type: 'author_id', value: '12suffix', match_mode: 'any' },
+      { type: 'reference_id', value: '0', match_mode: 'all' },
+      { type: 'language', value: 'xx', match_mode: 'any' },
+    ]) {
+      const malformed = proposalBody({ slug: `invalid-${filter.type}` }, 'create', proposalContent('Invalid filter'))
+      malformed.content.filters = [filter]
+      await expect(createProposalRoute(apiEvent(1, ['propose:theme-proposals'], malformed))).rejects.toThrow()
+    }
   })
 
   it('creates, separately approves, atomically applies, and idempotently returns a new draft theme', async () => {

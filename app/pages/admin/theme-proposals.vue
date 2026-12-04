@@ -40,6 +40,10 @@
           <h2 id="proposal-queue-title" class="font-serif text-xl text-gray-950 dark:text-gray-50">{{ $t('queue_title') }}</h2>
           <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400">{{ proposals.length }} {{ $t('records') }}</span>
         </div>
+        <div class="mb-3 flex gap-2" role="group" :aria-label="$t('proposal_filter_label') as string">
+          <NButton btn="outline-gray" class="min-h-9 px-3 text-xs" :aria-pressed="proposalStatus === 'active'" :disabled="loading" @click="setProposalStatus('active')">{{ $t('active_proposals') }}</NButton>
+          <NButton btn="outline-gray" class="min-h-9 px-3 text-xs" :aria-pressed="proposalStatus === 'all'" :disabled="loading" @click="setProposalStatus('all')">{{ $t('all_proposals') }}</NButton>
+        </div>
         <div v-if="loading && proposals.length === 0" class="divide-y divide-gray-200 border-y border-gray-200 dark:divide-gray-800 dark:border-gray-800" aria-live="polite">
           <div v-for="index in 4" :key="index" class="animate-pulse space-y-2 py-4">
             <div class="h-3 w-2/3 rounded bg-gray-200 dark:bg-gray-800" />
@@ -73,6 +77,9 @@
         <div v-else class="border-y border-gray-200 py-10 text-center dark:border-gray-800">
           <p class="font-serif text-xl text-gray-800 dark:text-gray-200">{{ $t('empty_queue_title') }}</p>
           <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">{{ $t('empty_queue_body') }}</p>
+        </div>
+        <div v-if="proposalHasMore" class="pt-3 text-center">
+          <NButton btn="outline-gray" class="min-h-10 px-4" :disabled="proposalLoadingMore" @click="loadMoreProposals">{{ $t('load_more') }}</NButton>
         </div>
       </aside>
 
@@ -214,7 +221,7 @@
             {{ $t('reason_label') }}
             <textarea v-model="decisionReason" rows="3" maxlength="1000" class="mt-1 block w-full resize-y rounded-md border border-gray-300 bg-transparent px-3 py-2 text-sm text-gray-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-500 dark:border-gray-700 dark:text-gray-100" :placeholder="$t('reason_placeholder') as string" />
           </label>
-          <p v-else class="text-xs text-gray-500 dark:text-gray-400">{{ $t('reject_reason') }}</p>
+          <p v-if="selectedProposal.status === 'pending'" class="text-xs text-gray-500 dark:text-gray-400">{{ $t('reject_reason') }}</p>
           <div class="flex flex-wrap gap-2">
             <NButton v-if="selectedProposal.status === 'pending'" btn="solid-black" class="min-h-10 px-4" leading="i-ph-check" :disabled="submitting" @click="submitDecision('approved')">{{ $t('approve') }}</NButton>
             <NButton v-if="selectedProposal.status === 'pending'" btn="outline-gray" class="min-h-10 px-4" leading="i-ph-x" :disabled="submitting || !decisionReason.trim()" @click="submitDecision('rejected')">{{ $t('reject') }}</NButton>
@@ -326,6 +333,10 @@ const tabs = [
 ]
 const activeTab = ref<'proposals' | 'audit'>('proposals')
 const proposals = ref<ThemeProposal[]>([])
+const proposalStatus = ref<'active' | 'all'>('active')
+const proposalCursor = ref<number | null>(null)
+const proposalHasMore = ref(false)
+const proposalLoadingMore = ref(false)
 const selectedId = ref<number | null>(null)
 const auditEvents = ref<ThemeAuditEvent[]>([])
 const auditCursor = ref<number | null>(null)
@@ -340,10 +351,42 @@ const selectedProposal = computed(() => proposals.value.find(item => item.id ===
 const pendingCount = computed(() => proposals.value.filter(item => item.status === 'pending').length)
 const canDecide = computed(() => selectedProposal.value?.status === 'pending' || selectedProposal.value?.status === 'approved')
 
-async function loadProposals() {
-  const response = await $fetch<{ data: ThemeProposal[] }>('/api/admin/themes/proposals', { query: { limit: 100 } })
-  proposals.value = response.data
+async function loadProposals(before: number | null = null, append = false) {
+  const response = await $fetch<{ data: ThemeProposal[]; pagination: { has_more: boolean; next_cursor: number | null } }>('/api/admin/themes/proposals', {
+    query: { limit: 50, status: proposalStatus.value, before: before ?? undefined },
+  })
+  proposals.value = append ? [...proposals.value, ...response.data] : response.data
+  proposalCursor.value = response.pagination.next_cursor
+  proposalHasMore.value = response.pagination.has_more
   if (!proposals.value.some(item => item.id === selectedId.value)) selectedId.value = proposals.value[0]?.id ?? null
+}
+
+async function setProposalStatus(status: 'active' | 'all') {
+  if (proposalStatus.value === status) return
+  proposalStatus.value = status
+  selectedId.value = null
+  loading.value = true
+  error.value = ''
+  try {
+    await loadProposals()
+  } catch {
+    error.value = String($t('load_error'))
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadMoreProposals() {
+  if (proposalLoadingMore.value || proposalCursor.value == null) return
+  proposalLoadingMore.value = true
+  error.value = ''
+  try {
+    await loadProposals(proposalCursor.value, true)
+  } catch {
+    error.value = String($t('load_error'))
+  } finally {
+    proposalLoadingMore.value = false
+  }
 }
 
 async function loadAudit(before: number | null = null, append = false) {
@@ -404,10 +447,18 @@ async function submitDecision(decision: 'approved' | 'rejected' | 'revoked') {
   }
 }
 
-function openProposal(proposalId: number) {
-  if (!proposals.value.some(item => item.id === proposalId)) return
-  selectedId.value = proposalId
-  activeTab.value = 'proposals'
+async function openProposal(proposalId: number) {
+  error.value = ''
+  try {
+    if (!proposals.value.some(item => item.id === proposalId)) {
+      const response = await $fetch<{ data: ThemeProposal }>(`/api/admin/themes/proposals/${proposalId}`)
+      proposals.value = [response.data, ...proposals.value]
+    }
+    selectedId.value = proposalId
+    activeTab.value = 'proposals'
+  } catch {
+    error.value = String($t('load_error'))
+  }
 }
 
 function statusClass(status: string) {

@@ -1,7 +1,9 @@
-import { desc, inArray } from 'drizzle-orm'
+import { and, desc, eq, inArray, lt } from 'drizzle-orm'
 import { db, schema } from 'hub:db'
 import { requestAuditId, writeThemeProposalAudit } from '~~/server/utils/theme-proposal-audit'
 import { toPublicThemeSnapshot } from '~~/server/utils/theme-proposal'
+
+const proposalStatuses = ['pending', 'approved', 'rejected', 'expired', 'revoked', 'conflicted', 'applied', 'failed'] as const
 
 export default defineEventHandler(async (event) => {
   const { user } = await requireModerator(event)
@@ -9,9 +11,24 @@ export default defineEventHandler(async (event) => {
 
   const query = getQuery(event)
   const limit = Math.min(100, Math.max(1, Number.parseInt(String(query.limit ?? '50'), 10) || 50))
+  const before = query.before == null ? null : Number.parseInt(String(query.before), 10)
+  if (before != null && (!Number.isSafeInteger(before) || before < 1 || String(before) !== String(query.before))) {
+    throwServer(400, 'Invalid proposal cursor')
+  }
+  const requestedStatus = String(query.status ?? 'active')
+  if (requestedStatus !== 'all' && requestedStatus !== 'active' && !proposalStatuses.includes(requestedStatus as typeof proposalStatuses[number])) {
+    throwServer(400, 'Invalid proposal status filter')
+  }
+
+  const conditions = []
+  if (before != null) conditions.push(lt(schema.themeProposals.id, before))
+  if (requestedStatus === 'active') conditions.push(inArray(schema.themeProposals.status, ['pending', 'approved']))
+  else if (requestedStatus !== 'all') conditions.push(eq(schema.themeProposals.status, requestedStatus as typeof proposalStatuses[number]))
   const proposals = await db.select().from(schema.themeProposals)
-    .orderBy(desc(schema.themeProposals.id)).limit(limit).all()
-  const ids = proposals.map(proposal => proposal.id)
+    .where(conditions.length ? and(...conditions) : undefined)
+    .orderBy(desc(schema.themeProposals.id)).limit(limit + 1).all()
+  const page = proposals.slice(0, limit)
+  const ids = page.map(proposal => proposal.id)
   const audits = ids.length
     ? await db.select().from(schema.themeProposalAudit).where(inArray(schema.themeProposalAudit.proposalId, ids))
       .orderBy(desc(schema.themeProposalAudit.id)).all()
@@ -22,7 +39,7 @@ export default defineEventHandler(async (event) => {
 
   return {
     success: true,
-    data: proposals.map((proposal) => {
+    data: page.map((proposal) => {
       const payload = JSON.parse(proposal.payload) as Record<string, any>
       const base = payload.base_snapshot as Parameters<typeof toPublicThemeSnapshot>[0] | null
       return {
@@ -45,5 +62,10 @@ export default defineEventHandler(async (event) => {
         })),
       }
     }),
+    pagination: {
+      limit,
+      has_more: proposals.length > limit,
+      next_cursor: proposals.length > limit ? page.at(-1)?.id ?? null : null,
+    },
   }
 })
