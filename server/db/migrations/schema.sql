@@ -1605,6 +1605,7 @@ CREATE TABLE IF NOT EXISTS theme_proposals (
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'expired', 'revoked', 'conflicted', 'applied', 'failed')),
   created_at INTEGER NOT NULL DEFAULT (unixepoch()), expires_at INTEGER NOT NULL, approval_digest TEXT,
   approved_by INTEGER, approved_at INTEGER, decision_reason TEXT, applied_at INTEGER, application_id TEXT, failure_reason TEXT,
+  expiration_actor_user_id INTEGER, expiration_api_key_id INTEGER, expiration_request_id TEXT,
   CHECK ((operation = 'create' AND theme_id IS NULL AND base_snapshot IS NULL) OR (operation = 'update' AND theme_id IS NOT NULL AND base_snapshot IS NOT NULL)),
   CHECK (approval_digest IS NULL OR approval_digest = digest),
   CHECK ((status = 'applied' AND applied_at IS NOT NULL AND application_id IS NOT NULL) OR (status != 'applied' AND applied_at IS NULL))
@@ -1622,6 +1623,9 @@ WHEN OLD.operation IS NOT NEW.operation OR OLD.theme_id IS NOT NEW.theme_id OR O
   OR (OLD.approved_at IS NOT NULL AND OLD.approved_at IS NOT NEW.approved_at)
   OR (OLD.applied_at IS NOT NULL AND OLD.applied_at IS NOT NEW.applied_at)
   OR (OLD.application_id IS NOT NULL AND OLD.application_id IS NOT NEW.application_id)
+  OR (OLD.expiration_actor_user_id IS NOT NULL AND OLD.expiration_actor_user_id IS NOT NEW.expiration_actor_user_id)
+  OR (OLD.expiration_api_key_id IS NOT NULL AND OLD.expiration_api_key_id IS NOT NEW.expiration_api_key_id)
+  OR (OLD.expiration_request_id IS NOT NULL AND OLD.expiration_request_id IS NOT NEW.expiration_request_id)
 BEGIN SELECT RAISE(ABORT, 'Theme proposals are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS theme_proposals_no_delete BEFORE DELETE ON theme_proposals
 BEGIN SELECT RAISE(ABORT, 'Theme proposals cannot be deleted'); END;
@@ -1695,6 +1699,14 @@ CREATE TRIGGER IF NOT EXISTS theme_proposal_audit_no_update BEFORE UPDATE ON the
 BEGIN SELECT RAISE(ABORT, 'Theme proposal audit records are immutable'); END;
 CREATE TRIGGER IF NOT EXISTS theme_proposal_audit_no_delete BEFORE DELETE ON theme_proposal_audit
 BEGIN SELECT RAISE(ABORT, 'Theme proposal audit records are immutable'); END;
+CREATE TRIGGER IF NOT EXISTS theme_proposals_expiration_audit AFTER UPDATE OF status ON theme_proposals
+WHEN OLD.status IN ('pending', 'approved') AND NEW.status = 'expired' AND NEW.expiration_request_id IS NOT NULL
+BEGIN
+  INSERT INTO theme_proposal_audit
+    (proposal_id, action, outcome, digest, actor_user_id, api_key_id, request_id, application_id, reason, occurred_at)
+  VALUES (NEW.id, 'expiration', 'expired', NEW.digest, NEW.expiration_actor_user_id,
+    NEW.expiration_api_key_id, NEW.expiration_request_id, NULL, NEW.failure_reason, unixepoch());
+END;
 CREATE TRIGGER IF NOT EXISTS theme_proposal_audit_applied_guard BEFORE INSERT ON theme_proposal_audit
 WHEN NEW.action = 'applied' AND NOT EXISTS (SELECT 1 FROM theme_proposals p WHERE p.id = NEW.proposal_id AND p.digest = NEW.digest
   AND p.status = 'approved' AND p.approval_digest = NEW.digest AND p.expires_at > unixepoch() AND p.application_id = NEW.application_id)

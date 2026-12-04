@@ -769,6 +769,9 @@ export const themeProposals = sqliteTable('theme_proposals', {
   appliedAt: integer('applied_at', { mode: 'timestamp' }),
   applicationId: text('application_id'),
   failureReason: text('failure_reason'),
+  expirationActorUserId: integer('expiration_actor_user_id'),
+  expirationApiKeyId: integer('expiration_api_key_id'),
+  expirationRequestId: text('expiration_request_id'),
 }, table => ({
   statusIdx: index('idx_theme_proposals_status').on(table.status, table.createdAt),
   themeIdx: index('idx_theme_proposals_theme').on(table.themeId, table.createdAt),

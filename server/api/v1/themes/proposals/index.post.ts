@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, lte, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, inArray, sql } from 'drizzle-orm'
 import { db, schema } from 'hub:db'
 import { requireApiPermission } from '~~/server/utils/api-key'
 import { buildThemeProposalDiff, digestCanonical, normalizeContent, readThemeProposalSnapshot, themeProposalSchema, themeSnapshotCasCondition, toPublicThemeSnapshot } from '~~/server/utils/theme-proposal'
@@ -35,20 +35,13 @@ export default defineEventHandler(async (event) => {
   const targetCondition = themeId == null
     ? eq(schema.themeProposals.slug, slug)
     : eq(schema.themeProposals.themeId, themeId)
-  const proposalTargetSql = themeId == null
-    ? sql`theme_id IS NULL AND slug = ${slug}`
-    : sql`theme_id = ${themeId}`
   const expirationReason = 'Proposal expired before a new proposal was recorded'
   const expirationRequestId = requestAuditId(event)
-  const expirationCutoff = new Date()
   await db.batch([
-    db.insert(schema.themeProposalAudit).select(sql`SELECT NULL, p.id, 'expiration', 'expired', p.digest,
-      ${api.userId}, ${api.id}, ${expirationRequestId}, NULL, ${expirationReason}, unixepoch()
-      FROM theme_proposals p WHERE p.operation = ${input.operation} AND ${proposalTargetSql}
-        AND p.status IN ('pending', 'approved') AND p.expires_at <= unixepoch()`),
-    db.update(schema.themeProposals).set({ status: 'expired', failureReason: expirationReason })
+    db.update(schema.themeProposals).set({ status: 'expired', failureReason: expirationReason,
+      expirationActorUserId: api.userId, expirationApiKeyId: api.id, expirationRequestId })
       .where(and(eq(schema.themeProposals.operation, input.operation), targetCondition,
-        inArray(schema.themeProposals.status, ['pending', 'approved']), lte(schema.themeProposals.expiresAt, expirationCutoff))),
+        inArray(schema.themeProposals.status, ['pending', 'approved']), sql`${schema.themeProposals.expiresAt} <= unixepoch()`)),
   ] as any)
 
   const checkedAt = new Date()
@@ -107,7 +100,7 @@ export default defineEventHandler(async (event) => {
   const statements: [any, ...any[]] = [
     db.insert(schema.themeProposals).select(sql`SELECT NULL, ${input.operation}, ${themeId}, ${slug}, ${supersedesId},
       ${baseSnapshotJson}, ${JSON.stringify(payload)}, ${digest}, ${api.userId}, ${api.id}, 'pending',
-      ${createdTimestamp}, ${expiresTimestamp}, NULL, NULL, NULL, NULL, NULL, NULL, NULL
+      ${createdTimestamp}, ${expiresTimestamp}, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
       WHERE ${insertGuard}`).returning({ id: schema.themeProposals.id }),
   ]
   if (supersedesId !== null && !terminalCorrection) {

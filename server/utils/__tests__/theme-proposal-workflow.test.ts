@@ -80,9 +80,9 @@ function proposalBody(target: unknown, operation: 'create' | 'update', content: 
   }
 }
 
-async function seedExpiredProposal(themeId: number, slug: string, status: 'pending' | 'approved') {
-  const createdAt = new Date(Date.now() - 24 * 60 * 60 * 1000)
-  const expiresAt = new Date(Date.now() - 60 * 1000)
+async function seedExpiredProposal(themeId: number, slug: string, status: 'pending' | 'approved', expiresAtOverride?: Date) {
+  const expiresAt = expiresAtOverride ?? new Date(Date.now() - 60 * 1000)
+  const createdAt = new Date(Math.min(Date.now() - 24 * 60 * 60 * 1000, expiresAt.getTime() - 24 * 60 * 60 * 1000))
   const payload = {
     schema_version: 1,
     operation: 'update',
@@ -411,6 +411,46 @@ describe('restricted theme proposal workflow', () => {
       expect(audit[0]).toMatchObject({ action: 'expiration', outcome: 'expired', actorUserId: 3 })
     },
   )
+
+  it('uses the database execution time and audits only the proposal actually expired after a delayed batch', async () => {
+    testDb = await createTestDbWithThemeProposalMigration()
+    await seedUser(testDb.db, { id: 1 })
+    await seedUser(testDb.db, { id: 3, email: 'independent-proposer@test.cc' })
+    const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: 'delayed-expiration', name: 'Before' })
+      .returning({ id: testDb.schema.themes.id })
+    const expiresAt = new Date((Math.floor(Date.now() / 1000) + 2) * 1000)
+    const expiredId = await seedExpiredProposal(theme!.id, 'delayed-expiration', 'pending', expiresAt)
+    const baseEvent = apiEvent(3, ['read:themes'])
+    baseEvent.params.id = String(theme!.id)
+    const base = await getAuditRoute(baseEvent)
+
+    let batchDelayed = false
+    let batchStartedBeforeExpiry = false
+    const adapter = d1AdapterWithBatchInterception(async () => {
+      batchDelayed = true
+      const currentTime = await testDb.client.execute('SELECT unixepoch() AS now')
+      batchStartedBeforeExpiry = Number(Object.values(currentTime.rows[0] ?? {})[0]) < Math.floor(expiresAt.getTime() / 1000)
+      await new Promise(resolve => setTimeout(resolve, 2300))
+    })
+    testDb = { ...testDb, db: drizzleD1(adapter as never, { schema: testDb.schema }) as never }
+
+    const independent = await createProposalRoute(apiEvent(3, ['propose:theme-proposals'], proposalBody(
+      { theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', proposalContent('After delayed expiry'),
+    )))
+
+    expect(batchDelayed).toBe(true)
+    expect(batchStartedBeforeExpiry).toBe(true)
+    expect(independent.data).toMatchObject({ status: 'pending', supersedes_id: null })
+    const expired = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, expiredId)).get()
+    expect(expired).toMatchObject({ status: 'expired', expirationActorUserId: 3, expirationApiKeyId: 103,
+      expirationRequestId: 'test-request-id' })
+    const audit = await testDb.db.select().from(testDb.schema.themeProposalAudit)
+      .where(eq(testDb.schema.themeProposalAudit.proposalId, expiredId)).all()
+    expect(audit).toHaveLength(1)
+    expect(audit[0]).toMatchObject({ action: 'expiration', outcome: 'expired', actorUserId: 3,
+      apiKeyId: 103, requestId: 'test-request-id' })
+  })
 
   it('serializes an overdue approval against an application attempt and records expiration once', async () => {
     testDb = await createTestDbWithThemeProposalMigration()
