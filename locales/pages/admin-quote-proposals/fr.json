@@ -11,6 +11,16 @@
   "none": "Non renseigné",
   "unknown": "Repère non précisé",
   "open_source": "Ouvrir la source",
+  "unnamed_source": "Source sans libellé",
+  "locator": "Repère",
+  "translator": "Traducteur ou traductrice",
+  "role_witness": "Témoin",
+  "role_original": "Témoin original",
+  "role_translation": "Témoin de traduction",
+  "verification_unverified": "Non vérifiée",
+  "verification_manually_verified": "Vérifiée manuellement",
+  "verification_externally_verified": "Vérifiée extérieurement",
+  "verification_disputed": "Contestée",
   "attributions": "Attributions proposées",
   "fingerprint": "Empreinte",
   "checklist": "Confirmez chaque vérification",
@@ -31,5 +41,6 @@
   "published": "Citation publiée après la revue finale.",
   "superseded": "Remplacée par une version ultérieure de la proposition.",
   "load_error": "Impossible de charger les propositions",
-  "decision_error": "Impossible d’enregistrer cette décision"
+  "decision_error": "Impossible d’enregistrer cette décision",
+  "load_more": "Charger les propositions plus anciennes"
 }

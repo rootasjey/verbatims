@@ -7,26 +7,32 @@
 
     <p v-if="error" role="alert" class="mb-4 text-sm text-red-700 dark:text-red-300">{{ error }}</p>
     <p v-if="loading" class="py-8 text-sm text-gray-500">{{ t('loading') }}</p>
-    <p v-else-if="!proposals.length" class="py-12 text-center font-serif text-xl text-gray-500">{{ t('empty') }}</p>
+      <p v-else-if="!proposals.length" class="py-12 text-center font-serif text-xl text-gray-500">{{ t('empty') }}</p>
 
     <ol v-else class="divide-y divide-gray-200 dark:divide-gray-800">
       <li v-for="proposal in proposals" :key="proposal.id" class="py-6">
         <div class="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 class="font-serif text-xl text-gray-900 dark:text-gray-100">{{ proposal.payload.quote.name }}</h2>
-          <span class="font-mono text-xs text-gray-500">#{{ proposal.id }} · {{ proposal.payload.quote.language }}</span>
+          <h2 class="font-serif text-xl text-gray-900 dark:text-gray-100">{{ proposal.preview.name }}</h2>
+          <span class="font-mono text-xs text-gray-500">#{{ proposal.id }} · {{ proposal.preview.language }}</span>
         </div>
-        <blockquote class="my-3 whitespace-pre-wrap border-l-2 border-gray-300 pl-4 text-base leading-7 text-gray-800 dark:border-gray-600 dark:text-gray-200">{{ proposal.payload.quote.text }}</blockquote>
+        <blockquote class="my-3 whitespace-pre-wrap border-l-2 border-gray-300 pl-4 text-base leading-7 text-gray-800 dark:border-gray-600 dark:text-gray-200">{{ proposal.preview.name }}</blockquote>
         <p class="text-xs text-gray-500">{{ t('submitted') }} {{ formatDate(proposal.createdAt) }} · {{ t('version') }} {{ proposal.version }}</p>
 
         <details class="mt-4">
           <summary class="min-h-11 cursor-pointer py-3 text-sm font-medium text-gray-700 underline decoration-gray-300 underline-offset-4 dark:text-gray-300">{{ t('evidence') }}</summary>
           <div class="space-y-3 pb-3 text-sm">
-            <p><strong>{{ t('context') }}:</strong> {{ proposal.payload.quote.context || t('none') }}</p>
+            <p><strong>{{ t('context') }}:</strong> {{ proposal.preview.context || t('none') }}</p>
             <ul class="list-disc space-y-2 pl-5">
-              <li v-for="(source, index) in proposal.payload.sources" :key="index" class="break-words">
-                {{ source.label || source.url }} · {{ proposal.payload.source_locators?.[index]?.status || t('unknown') }}
-                <a v-if="source.url" :href="source.url" target="_blank" rel="noopener noreferrer" class="ml-1 underline">{{ t('open_source') }}</a>
-                <span v-if="proposal.payload.source_locators?.[index]?.reason"> — {{ proposal.payload.source_locators[index].reason }}</span>
+              <li v-for="(source, index) in sourcesFor(proposal)" :key="index" class="break-words">
+                <strong>{{ source.label || source.source_url || t('unnamed_source') }}</strong>
+                <span> · {{ t(`role_${proposal.preview.sourceLocators[index]?.role || 'witness'}`) }}</span>
+                <span> · {{ source.source_medium || source.source_type }}</span>
+                <span v-if="source.locator_type && source.locator_value"> · {{ t('locator') }}: {{ source.locator_type }} {{ source.locator_value }}</span>
+                <span v-else> · {{ proposal.preview.sourceLocators[index]?.status || t('unknown') }}</span>
+                <span v-if="source.verification_status"> · {{ t(`verification_${source.verification_status}`) }}</span>
+                <span v-if="source.translator_name"> · {{ t('translator') }}: {{ source.translator_name }}</span>
+                <a v-if="source.source_url" :href="source.source_url" target="_blank" rel="noopener noreferrer" class="ml-1 underline">{{ t('open_source') }}</a>
+                <span v-if="proposal.preview.sourceLocators[index]?.reason"> — {{ proposal.preview.sourceLocators[index].reason }}</span>
               </li>
             </ul>
             <p><strong>{{ t('attributions') }}:</strong> {{ attributionSummary(proposal) || t('none') }}</p>
@@ -67,10 +73,15 @@
         <p v-else-if="hasFinalDecision(proposal)" class="mt-4 text-sm text-gray-600 dark:text-gray-400">{{ decisionLabel(proposal) }}</p>
       </li>
     </ol>
+    <div v-if="nextBeforeId" class="border-t border-gray-200 py-5 text-center dark:border-gray-800">
+      <button :disabled="loadingMore" class="min-h-11 rounded-md border border-gray-300 px-5 text-sm text-gray-800 disabled:opacity-50 dark:border-gray-700 dark:text-gray-200" @click="loadMore">{{ loadingMore ? t('loading') : t('load_more') }}</button>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { getQuoteProposalReviewPreview } from '~/utils/quote-proposal-review'
+
 definePageMeta({ layout: 'admin', middleware: 'admin' })
 const { $t: t } = useI18n()
 const { showErrorToast } = useErrorToast()
@@ -78,15 +89,17 @@ useHead({ title: t('meta_title') as string })
 
 const proposals = ref<any[]>([])
 const loading = ref(true)
+const loadingMore = ref(false)
 const error = ref('')
 const busyId = ref<number | null>(null)
+const nextBeforeId = ref<number | null>(null)
 const reviewChecks = reactive<Record<number, Record<string, boolean>>>({})
 const checks = [
-  { key: 'witness', label: 'admin.quote_proposals.check_witness' },
-  { key: 'text', label: 'admin.quote_proposals.check_text' },
-  { key: 'context', label: 'admin.quote_proposals.check_context' },
-  { key: 'attribution', label: 'admin.quote_proposals.check_attribution' },
-  { key: 'translation', label: 'admin.quote_proposals.check_translation' },
+  { key: 'witness', label: 'check_witness' },
+  { key: 'text', label: 'check_text' },
+  { key: 'context', label: 'check_context' },
+  { key: 'attribution', label: 'check_attribution' },
+  { key: 'translation', label: 'check_translation' },
 ]
 
 function latestDecision(proposal: any) { return proposal.decisions?.at(-1) }
@@ -97,23 +110,53 @@ function setCheck(id: number, key: string, event: Event) {
   reviewChecks[id][key] = (event.target as HTMLInputElement).checked
 }
 function decisionLabel(proposal: any) { return latestDecision(proposal)?.decision === 'rejected' ? `${t('rejected')}: ${latestDecision(proposal).reason || ''}` : t('approved_waiting') }
-function formatDate(value: string | number) { return new Date(value).toLocaleString() }
-function attributionSummary(proposal: any) { return (proposal.attributions ?? []).map((item: any) => `${item.author_name ?? item.reference_name ?? `#${item.author_id ?? item.reference_id}`} (${item.role})`).join(', ') }
-
-async function load() {
-  loading.value = true
-  error.value = ''
-  try {
-    const response: any = await $fetch('/api/admin/quote-proposals')
-    proposals.value = response.data ?? []
-    for (const proposal of proposals.value) reviewChecks[proposal.id] ??= Object.fromEntries(checks.map(check => [check.key, false]))
-  } catch (cause) {
-    error.value = String((cause as any)?.data?.message || t('admin.quote_proposals.load_error'))
-  } finally { loading.value = false }
+function formatDate(value: string | number) {
+  const timestamp = typeof value === 'number' ? value : Number.isNaN(Number(value)) ? value : Number(value)
+  return new Date(typeof timestamp === 'number' && timestamp < 1e12 ? timestamp * 1000 : timestamp).toLocaleString()
+}
+function attributionSummary(proposal: any) {
+  const entries = proposal.appliedAt ? proposal.currentAttributions : proposal.attributions
+  return (entries ?? []).map((item: any) => [item.authorName ?? item.author_name, item.referenceName ?? item.reference_name].filter(Boolean).join(' · ') || `#${item.authorId ?? item.author_id ?? item.referenceId ?? item.reference_id}`).join(', ')
+}
+function sourcesFor(proposal: any) {
+  if (!proposal.appliedAt) return proposal.preview.sources
+  return (proposal.currentSources ?? []).map((source: any) => ({
+    source_url: source.sourceUrl,
+    source_type: source.sourceType,
+    source_medium: source.sourceMedium,
+    label: source.label,
+    locator_type: source.locatorType,
+    locator_value: source.locatorValue,
+    translator_name: source.translatorName,
+    verification_status: source.verificationStatus,
+  }))
 }
 
+async function load(append = false) {
+  if (append) loadingMore.value = true
+  else loading.value = true
+  error.value = ''
+  try {
+    const response: any = await $fetch('/api/admin/quote-proposals', { query: append && nextBeforeId.value ? { before_id: nextBeforeId.value } : undefined })
+    const page = (response.data ?? []).map((proposal: any) => ({
+      ...proposal,
+      preview: getQuoteProposalReviewPreview(proposal),
+    }))
+    proposals.value = append ? [...proposals.value, ...page] : page
+    nextBeforeId.value = response.next_before_id ?? null
+    for (const proposal of page) reviewChecks[proposal.id] ??= Object.fromEntries(checks.map(check => [check.key, false]))
+  } catch (cause) {
+    error.value = String((cause as any)?.data?.message || t('load_error'))
+  } finally {
+    loading.value = false
+    loadingMore.value = false
+  }
+}
+
+async function loadMore() { await load(true) }
+
 async function decide(proposal: any, decision: 'approved' | 'rejected') {
-  const reason = decision === 'rejected' ? window.prompt(String(t('admin.quote_proposals.reject_reason'))) : null
+  const reason = decision === 'rejected' ? window.prompt(String(t('reject_reason'))) : null
   if (decision === 'rejected' && !reason?.trim()) return
   busyId.value = proposal.id
   try {
@@ -123,7 +166,7 @@ async function decide(proposal: any, decision: 'approved' | 'rejected') {
     })
     await load()
   } catch (cause) {
-    showErrorToast(cause, String(t('admin.quote_proposals.decision_error')))
+    showErrorToast(cause, String(t('decision_error')))
   } finally { busyId.value = null }
 }
 

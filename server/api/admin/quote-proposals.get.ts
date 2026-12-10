@@ -1,4 +1,4 @@
-import { desc, inArray, lt } from 'drizzle-orm'
+import { asc, desc, inArray, lt } from 'drizzle-orm'
 import { db, schema } from 'hub:db'
 
 export default defineEventHandler(async (event) => {
@@ -30,6 +30,8 @@ export default defineEventHandler(async (event) => {
   const references = referenceIds.length ? await db.select({ id: schema.quoteReferences.id, name: schema.quoteReferences.name }).from(schema.quoteReferences).where(inArray(schema.quoteReferences.id, referenceIds)).all() : []
   const appliedQuoteIds = proposals.map(proposal => proposal.appliedQuoteId).filter((id): id is number => id !== null)
   const appliedQuotes = appliedQuoteIds.length ? await db.select({ id: schema.quotes.id, status: schema.quotes.status }).from(schema.quotes).where(inArray(schema.quotes.id, appliedQuoteIds)).all() : []
+  const appliedSources = appliedQuoteIds.length ? await db.select().from(schema.quoteSources).where(inArray(schema.quoteSources.quoteId, appliedQuoteIds)).orderBy(asc(schema.quoteSources.id)).all() : []
+  const appliedAttributions = appliedQuoteIds.length ? await db.select().from(schema.quoteAttributions).where(inArray(schema.quoteAttributions.quoteId, appliedQuoteIds)).orderBy(asc(schema.quoteAttributions.id)).all() : []
   return {
     success: true,
     data: proposals.map(proposal => ({
@@ -37,6 +39,12 @@ export default defineEventHandler(async (event) => {
       payload: JSON.parse(proposal.payload),
       isLatest: latestByChain.get(proposal.chainId) === proposal.id,
       appliedQuoteStatus: appliedQuotes.find(quote => quote.id === proposal.appliedQuoteId)?.status ?? null,
+      currentSources: appliedSources.filter(source => source.quoteId === proposal.appliedQuoteId),
+      currentAttributions: appliedAttributions.filter(attribution => attribution.quoteId === proposal.appliedQuoteId).map(item => ({
+        ...item,
+        authorName: authors.find(author => author.id === item.authorId)?.name ?? null,
+        referenceName: references.find(reference => reference.id === item.referenceId)?.name ?? null,
+      })),
       attributions: (JSON.parse(proposal.payload).attributions ?? []).map((item: any) => ({
         ...item,
         author_name: authors.find(author => author.id === item.author_id)?.name ?? null,

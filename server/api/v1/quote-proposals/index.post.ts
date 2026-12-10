@@ -27,7 +27,11 @@ export default defineEventHandler(async (event) => {
     return { status: locatorStatus, reason: locatorReason || null, role: sourceRole }
   })
 
-  const { previous_proposal_id: _previous, sources: _sources, ...quoteInput } = input
+  const contextInput = input.context
+  if (contextInput !== undefined && (typeof contextInput !== 'string' || contextInput.trim().length > 5000)) {
+    throwServer(400, 'Context must be text of at most 5000 characters')
+  }
+  const { previous_proposal_id: _previous, sources: _sources, context: _context, ...quoteInput } = input
   const payload = createV1QuoteSchema.parse({
     ...quoteInput,
     sources: sourcesInput.map((source) => {
@@ -72,7 +76,7 @@ export default defineEventHandler(async (event) => {
     .orderBy(desc(schema.quoteProposals.version), desc(schema.quoteProposals.id)).get()
   if ((!latest && previousId !== null) || (latest && previousId !== latest.id)) throwServer(409, 'A new proposal version must link to the latest proposal in its chain')
   const version = (latest?.version ?? 0) + 1
-  const immutablePayload = { ...payload, source_locators: locatorEvidence }
+  const immutablePayload = { ...payload, context: typeof contextInput === 'string' ? contextInput.trim() || null : null, source_locators: locatorEvidence }
   const fingerprint = await hashQuoteCreationPayload({ chain_id: chainId, version, previous_proposal_id: previousId, payload: immutablePayload })
 
   let created: { id: number } | undefined

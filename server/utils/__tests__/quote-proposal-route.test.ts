@@ -2,11 +2,13 @@ import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTestDb, seedAuthor, seedUser } from './test-db'
 import type { TestDb } from './test-db'
+import { getQuoteProposalReviewPreview } from '../../../app/utils/quote-proposal-review'
 
 let testDb: TestDb
 let createRoute: (event: any) => Promise<any>
 let decisionRoute: (event: any) => Promise<any>
 let applyRoute: (event: any) => Promise<any>
+let listRoute: (event: any) => Promise<any>
 let assertModeratorSeparation: (quoteId: number, moderatorId: number) => Promise<void>
 let assertPublicationReady: (quoteId: number) => Promise<void>
 let buildPublicationReview: (quoteId: number, reviewerId: number, checks: Record<string, unknown>) => Promise<any>
@@ -16,6 +18,7 @@ vi.mock('hub:db', async () => ({ get db() { return testDb.db }, schema: await im
 beforeAll(async () => {
   vi.stubGlobal('defineEventHandler', (handler: (event: any) => unknown) => handler)
   vi.stubGlobal('readBody', async (event: any) => event.body)
+  vi.stubGlobal('getQuery', (event: any) => event.query ?? {})
   vi.stubGlobal('setResponseStatus', (event: any, status: number) => { event.statusCode = status })
   vi.stubGlobal('getRouterParam', (event: any, key: string) => event.params?.[key])
   vi.stubGlobal('getHeader', (event: any, name: string) => event.node?.req?.headers?.[name.toLowerCase()])
@@ -24,6 +27,7 @@ beforeAll(async () => {
   createRoute = (await import('../../api/v1/quote-proposals/index.post')).default as any
   decisionRoute = (await import('../../api/admin/quote-proposals/[id]/decision.post')).default as any
   applyRoute = (await import('../../api/v1/quote-proposals/[id]/apply.post')).default as any
+  listRoute = (await import('../../api/admin/quote-proposals.get')).default as any
   assertModeratorSeparation = (await import('../quote-proposal-moderation')).assertQuoteProposalModeratorSeparation
   assertPublicationReady = (await import('../quote-proposal-moderation')).assertQuoteProposalPublicationReady
   buildPublicationReview = (await import('../quote-proposal-moderation')).buildQuoteProposalPublicationReview
@@ -51,14 +55,26 @@ describe('agent quote proposal workflow', () => {
     const body = {
       name: 'A carefully sourced quotation.',
       language: 'en',
+      context: 'The surrounding passage explains the claim.',
       attributions: [{ author_id: 1, reference_id: null, is_primary: true, status: 'unverified' }],
-      sources: [{ source_type: 'primary', source_medium: 'book', source_url: 'https://example.test/edition', label: 'Edition 2', locator_status: 'unknown' }],
+      sources: [
+        { source_type: 'primary', source_medium: 'book', source_url: 'https://example.test/edition', label: 'Edition 2', locator_status: 'unknown' },
+        { source_type: 'primary', source_medium: 'book', source_url: 'https://example.test/second-edition', label: 'Second edition', locator_type: 'page', locator_value: '12', locator_status: 'located' },
+      ],
     }
     const proposalEvent = apiEvent(1, ['propose:quotes'], body)
     const proposed = await createRoute(proposalEvent)
     expect(proposalEvent.statusCode).toBe(201)
     expect(proposed.data.version).toBe(1)
-    expect(proposed.data.payload.source_locators).toEqual([{ status: 'unknown', reason: null, role: 'witness' }])
+    expect(proposed.data.payload.source_locators).toEqual([
+      { status: 'unknown', reason: null, role: 'witness' },
+      { status: 'located', reason: null, role: 'witness' },
+    ])
+    const listing = await listRoute({ query: {}, moderator: { id: 2, role: 'moderator' } })
+    expect(listing.data[0].payload).toMatchObject({ name: body.name, language: 'en', context: body.context })
+    expect(listing.data[0].payload.quote).toBeUndefined()
+    expect(listing.data[0].payload.sources[0]).toMatchObject({ source_url: body.sources[0].source_url })
+    expect(getQuoteProposalReviewPreview(listing.data[0])).toMatchObject({ name: body.name, language: 'en', context: body.context })
 
     const selfReview = { ...apiEvent(1, []), params: { id: String(proposed.data.id) }, moderator: { id: 1, role: 'moderator' }, body: { decision: 'approved', review_checks: { witness: true, text: true, context: true, attribution: true, translation: true } } }
     await expect(decisionRoute(selfReview)).rejects.toThrow('cannot approve their own proposal')
@@ -73,14 +89,22 @@ describe('agent quote proposal workflow', () => {
     expect(applied).toMatchObject({ success: true, result: 'applied', status: 'pending' })
     const quote = await testDb.db.select().from(testDb.schema.quotes).where(eq(testDb.schema.quotes.id, applied.quote_id)).get()
     expect(quote).toMatchObject({ name: body.name, status: 'pending', userId: 1 })
-    const source = await testDb.db.select().from(testDb.schema.quoteSources).where(eq(testDb.schema.quoteSources.quoteId, applied.quote_id)).get()
+    const sources = await testDb.db.select().from(testDb.schema.quoteSources).where(eq(testDb.schema.quoteSources.quoteId, applied.quote_id)).orderBy(testDb.schema.quoteSources.id).all()
+    const source = sources[0]
     expect(source).toMatchObject({ locatorType: null, locatorValue: null, verificationStatus: 'unverified' })
+    expect(sources[1]).toMatchObject({ locatorType: 'page', locatorValue: '12', verificationStatus: 'unverified' })
 
     const proposal = await testDb.db.select().from(testDb.schema.quoteProposals).where(eq(testDb.schema.quoteProposals.id, proposed.data.id)).get()
     expect(proposal?.appliedQuoteId).toBe(applied.quote_id)
     await expect(createRoute(apiEvent(1, ['propose:quotes'], { ...body, previous_proposal_id: proposed.data.id }))).rejects.toThrow('cannot be revised')
     await expect(assertModeratorSeparation(applied.quote_id, 2)).rejects.toThrow('different moderator')
     await expect(assertModeratorSeparation(applied.quote_id, 3)).resolves.toBeUndefined()
+    expect(proposal?.payload).toContain(body.context)
+    const occurrence = await testDb.db.select().from(testDb.schema.quoteOccurrences).where(eq(testDb.schema.quoteOccurrences.quoteId, applied.quote_id)).get()
+    expect(occurrence?.context).toBe(body.context)
+    await expect(testDb.db.update(testDb.schema.quoteSources).set({ sourceUrl: 'https://changed.example/witness' }).where(eq(testDb.schema.quoteSources.quoteId, applied.quote_id))).rejects.toThrow()
+    await expect(testDb.db.update(testDb.schema.quoteAttributions).set({ authorId: null }).where(eq(testDb.schema.quoteAttributions.quoteId, applied.quote_id))).rejects.toThrow()
+    await expect(testDb.db.update(testDb.schema.quoteSources).set({ locatorType: 'page', locatorValue: '99' }).where(eq(testDb.schema.quoteSources.id, sources[1]!.id))).rejects.toThrow()
     const retry = await applyRoute(applyEvent)
     expect(retry).toMatchObject({ result: 'already_applied', quote_id: applied.quote_id })
     expect(await testDb.db.select().from(testDb.schema.quotes).all()).toHaveLength(1)
@@ -89,7 +113,7 @@ describe('agent quote proposal workflow', () => {
     await testDb.db.update(testDb.schema.quoteSources).set({ verificationStatus: 'manually_verified' }).where(eq(testDb.schema.quoteSources.quoteId, applied.quote_id))
     await testDb.db.update(testDb.schema.quoteAttributions).set({ status: 'manually_verified' }).where(eq(testDb.schema.quoteAttributions.quoteId, applied.quote_id))
     await expect(assertPublicationReady(applied.quote_id)).rejects.toThrow('Resolve unknown locators')
-    await testDb.db.update(testDb.schema.quoteSources).set({ locatorType: 'page', locatorValue: '18' }).where(eq(testDb.schema.quoteSources.quoteId, applied.quote_id))
+    await testDb.db.update(testDb.schema.quoteSources).set({ locatorType: 'page', locatorValue: '18' }).where(eq(testDb.schema.quoteSources.id, source!.id))
     await expect(assertPublicationReady(applied.quote_id)).resolves.toBeUndefined()
     await expect(testDb.db.update(testDb.schema.quotes).set({ name: 'Altered approved wording' }).where(eq(testDb.schema.quotes.id, applied.quote_id))).rejects.toThrow()
     const checks = { witness: true, text: true, context: true, attribution: true, translation: true }
@@ -167,5 +191,10 @@ describe('agent quote proposal workflow', () => {
     expect(first.data.version).toBe(1)
     expect(second.data.version).toBe(1)
     expect(first.data.chain_id).not.toBe(second.data.chain_id)
+    const newestPage = await listRoute({ query: { limit: '1' }, moderator: { id: 2, role: 'moderator' } })
+    expect(newestPage.data).toHaveLength(1)
+    expect(newestPage.next_before_id).toBe(second.data.id)
+    const olderPage = await listRoute({ query: { limit: '1', before_id: newestPage.next_before_id }, moderator: { id: 2, role: 'moderator' } })
+    expect(olderPage.data[0].id).toBe(first.data.id)
   })
 })

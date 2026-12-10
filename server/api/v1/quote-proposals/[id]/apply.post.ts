@@ -27,6 +27,7 @@ export default defineEventHandler(async (event) => {
   const payload = JSON.parse(proposal.payload) as {
     name: string
     language: string
+    context?: string | null
     attributions: Array<{ author_id: number | null; reference_id: number | null; is_primary: boolean; notes?: string | null }>
     sources: Array<{ source_type?: string; source_medium?: string | null; source_url?: string | null; label?: string | null; locator_type?: string | null; locator_value?: string | null; translator_name?: string | null; notes?: string | null }>
     tags?: number[]
@@ -50,6 +51,17 @@ export default defineEventHandler(async (event) => {
     tagIds: payload.tags ?? [],
     activitySource: 'agent_quote_proposal',
   })
+  if (payload.context) {
+    creation.statements.push(db.insert(schema.quoteOccurrences).values({
+      quoteId: sql`(SELECT quote_id FROM quote_creation_requests WHERE request_key = ${requestKey})`,
+      attributionId: sql`(SELECT primary_attribution_id FROM quote_creation_requests WHERE request_key = ${requestKey})`,
+      authorId: primary.author_id,
+      referenceId: primary.reference_id,
+      occurrenceType: 'quotation',
+      context: payload.context,
+      createdBy: proposal.proposedBy,
+    }))
+  }
   const applicationId = crypto.randomUUID()
   const appliedAt = new Date()
   const markApplied = db.update(schema.quoteProposals).set({

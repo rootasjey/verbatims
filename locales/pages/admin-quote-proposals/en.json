@@ -11,6 +11,16 @@
   "none": "None provided",
   "unknown": "Locator not specified",
   "open_source": "Open source",
+  "unnamed_source": "Unlabeled source",
+  "locator": "Locator",
+  "translator": "Translator",
+  "role_witness": "Witness",
+  "role_original": "Original witness",
+  "role_translation": "Translation witness",
+  "verification_unverified": "Unverified",
+  "verification_manually_verified": "Manually verified",
+  "verification_externally_verified": "Externally verified",
+  "verification_disputed": "Disputed",
   "attributions": "Proposed attributions",
   "fingerprint": "Fingerprint",
   "checklist": "Confirm each review",
@@ -31,5 +41,6 @@
   "published": "Quote published after final review.",
   "superseded": "Superseded by a later proposal version.",
   "load_error": "Could not load quote proposals",
-  "decision_error": "Could not record this decision"
+  "decision_error": "Could not record this decision",
+  "load_more": "Load older proposals"
 }
