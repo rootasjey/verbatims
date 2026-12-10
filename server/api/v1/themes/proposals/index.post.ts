@@ -10,6 +10,7 @@ export default defineEventHandler(async (event) => {
   const api = event.context.api
   requireApiPermission(api, 'propose:theme-proposals')
   const input = await readValidatedBody(event, themeProposalSchema.parse)
+  const requestId = requestAuditId(event)
   const content = normalizeContent(input.content)
   let themeId: number | null = null
   let slug: string
@@ -36,10 +37,9 @@ export default defineEventHandler(async (event) => {
     ? eq(schema.themeProposals.slug, slug)
     : eq(schema.themeProposals.themeId, themeId)
   const expirationReason = 'Proposal expired before a new proposal was recorded'
-  const expirationRequestId = requestAuditId(event)
   await db.batch([
     db.update(schema.themeProposals).set({ status: 'expired', failureReason: expirationReason,
-      expirationActorUserId: api.userId, expirationApiKeyId: api.id, expirationRequestId })
+      expirationActorUserId: api.userId, expirationApiKeyId: api.id, expirationRequestId: requestId })
       .where(and(eq(schema.themeProposals.operation, input.operation), targetCondition,
         inArray(schema.themeProposals.status, ['pending', 'approved']), sql`${schema.themeProposals.expiresAt} <= unixepoch()`)),
   ] as any)
@@ -67,7 +67,7 @@ export default defineEventHandler(async (event) => {
     terminalCorrection = !previousIsActive
     if (previous.proposedBy !== api.userId && !['moderator', 'admin'].includes(api.userRole)) {
       await writeThemeProposalAudit({ proposalId: supersedesId, action: 'proposal_superseded', outcome: 'denied',
-        actorUserId: api.userId, apiKeyId: api.id, requestId: requestAuditId(event),
+        actorUserId: api.userId, apiKeyId: api.id, requestId,
         reason: 'Only the original proposer or a moderator/admin may link a correction to this proposal' })
       throwServer(403, 'Only the original proposer or a moderator/admin may link a correction to this proposal')
     }
@@ -89,7 +89,6 @@ export default defineEventHandler(async (event) => {
     expires_at: expiresAt.toISOString(),
   }
   const digest = digestCanonical(payload)
-  const requestId = requestAuditId(event)
   const baseSnapshotJson = baseSnapshot ? JSON.stringify(baseSnapshot) : null
   const insertGuard = input.operation === 'update'
     ? themeSnapshotCasCondition(themeId!, sql`${baseSnapshotJson}`)

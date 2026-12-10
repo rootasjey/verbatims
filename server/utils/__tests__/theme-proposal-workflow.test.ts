@@ -51,12 +51,12 @@ beforeEach(() => {
   testDb = createTestDb()
 })
 
-function apiEvent(userId: number, permissions: string[], body?: unknown) {
+function apiEvent(userId: number, permissions: string[], body?: unknown, requestId: string | null = 'test-request-id') {
   return {
     body,
     context: { api: { id: 100 + userId, userId, userName: `User ${userId}`, name: 'Theme proposal test key',
       keyPrefix: 'vbt_test', permissions, userRole: 'user' } },
-    params: {}, node: { req: { headers: { 'x-request-id': 'test-request-id' } } },
+    params: {}, node: { req: { headers: requestId ? { 'x-request-id': requestId } : {} } },
   }
 }
 
@@ -450,6 +450,35 @@ describe('restricted theme proposal workflow', () => {
     expect(audit).toHaveLength(1)
     expect(audit[0]).toMatchObject({ action: 'expiration', outcome: 'expired', actorUserId: 3,
       apiKeyId: 103, requestId: 'test-request-id' })
+  })
+
+  it('generates a request ID and audits expiration when request headers are absent', async () => {
+    testDb = await createTestDbWithThemeProposalMigration()
+    await seedUser(testDb.db, { id: 1 })
+    await seedUser(testDb.db, { id: 3, email: 'independent-proposer@test.cc' })
+    const [theme] = await testDb.db.insert(testDb.schema.themes).values({ slug: 'missing-request-id', name: 'Before' })
+      .returning({ id: testDb.schema.themes.id })
+    const expiredId = await seedExpiredProposal(theme!.id, 'missing-request-id', 'pending')
+    const baseEvent = apiEvent(3, ['read:themes'])
+    baseEvent.params.id = String(theme!.id)
+    const base = await getAuditRoute(baseEvent)
+
+    const created = await createProposalRoute(apiEvent(3, ['propose:theme-proposals'], proposalBody(
+      { theme_id: theme!.id, base_digest: base.data.base_digest }, 'update', proposalContent('New current proposal'),
+    ), null))
+
+    const expired = await testDb.db.select().from(testDb.schema.themeProposals)
+      .where(eq(testDb.schema.themeProposals.id, expiredId)).get()
+    expect(expired?.status).toBe('expired')
+    expect(expired?.expirationRequestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i)
+    const audit = await testDb.db.select().from(testDb.schema.themeProposalAudit)
+      .where(eq(testDb.schema.themeProposalAudit.proposalId, expiredId)).all()
+    expect(audit).toHaveLength(1)
+    expect(audit[0]).toMatchObject({ action: 'expiration', outcome: 'expired', actorUserId: 3,
+      apiKeyId: 103, requestId: expired?.expirationRequestId })
+    const createdAudit = await testDb.db.select().from(testDb.schema.themeProposalAudit)
+      .where(eq(testDb.schema.themeProposalAudit.proposalId, created.data.id)).all()
+    expect(createdAudit[0]?.requestId).toBe(expired?.expirationRequestId)
   })
 
   it('serializes an overdue approval against an application attempt and records expiration once', async () => {

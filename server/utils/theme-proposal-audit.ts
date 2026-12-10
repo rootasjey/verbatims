@@ -13,9 +13,10 @@ export type ThemeProposalAuditInput = {
   reason?: string | null
 }
 
-export function requestAuditId(event: H3Event): string | null {
+export function requestAuditId(event: H3Event): string {
   const value = getHeader(event, 'x-request-id') || getHeader(event, 'cf-ray')
-  return typeof value === 'string' ? value.trim().replace(/[\r\n\0]/g, '').slice(0, 200) || null : null
+  const requestId = typeof value === 'string' ? value.trim().replace(/[\r\n\0]/g, '').slice(0, 200) : ''
+  return requestId || crypto.randomUUID()
 }
 
 export async function writeThemeProposalAudit(input: ThemeProposalAuditInput) {
