@@ -100,5 +100,13 @@
   "dropdown_deactivate": "Deactivate",
   "dropdown_activate": "Activate",
   "dropdown_edit": "Edit",
-  "dropdown_delete": "Delete"
+  "dropdown_delete": "Delete",
+  "label_owner": "API key principal",
+  "owner_help": "The key acts with this account's permissions. Select the automation's dedicated user account.",
+  "perm_propose_quotes": "Propose quotes",
+  "perm_apply_quote_proposals": "Apply approved quote proposals",
+  "permissions_row_quote_proposals": "Quote proposals",
+  "permissions_group_quote_proposals": "Agent quote workflow",
+  "permissions_column_propose": "Propose",
+  "permissions_column_apply": "Apply"
 }

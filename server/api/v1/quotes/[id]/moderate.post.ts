@@ -4,7 +4,7 @@ import { moderateQuoteSchema } from '../../../../validation/schemas'
 import { autoTagQuoteById } from '~~/server/utils/tagging'
 import { logActivity } from '~~/server/utils/activity-log'
 import { runApiAuditedBatch } from '~~/server/utils/api-editorial-audit'
-import { assertQuoteProposalModeratorSeparation } from '~~/server/utils/quote-proposal-moderation'
+import { assertQuoteProposalModeratorSeparation, assertQuoteProposalPublicationReady, buildQuoteProposalPublicationReview } from '~~/server/utils/quote-proposal-moderation'
 
 defineRouteMeta({
   openAPI: {
@@ -61,11 +61,19 @@ export default defineEventHandler(async (event) => {
     .get()
 
   if (!quote) throwServer(404, 'Quote not found or not pending moderation')
-  await assertQuoteProposalModeratorSeparation(quoteId, api.userId)
+  const proposalReview = body.action === 'approve'
+    ? await buildQuoteProposalPublicationReview(quoteId, api.userId, body.review_checks)
+    : null
+  if (proposalReview) {
+    await assertQuoteProposalModeratorSeparation(quoteId, api.userId)
+    await assertQuoteProposalPublicationReady(quoteId)
+  }
 
   const newStatus = body.action === 'approve' ? 'approved' : 'rejected'
 
-  await runApiAuditedBatch(event, api, [db.update(schema.quotes)
+  await runApiAuditedBatch(event, api, [
+    ...(proposalReview ? [db.insert(schema.quoteProposalPublicationReviews).values(proposalReview)] : []),
+    db.update(schema.quotes)
     .set({
       status: newStatus,
       moderatorId: api.userId,
@@ -76,7 +84,7 @@ export default defineEventHandler(async (event) => {
     .where(eq(schema.quotes.id, quoteId))
     ])
 
-  await logActivity(event, { type: 'quote_moderated', userId: api.userId, targetId: quoteId, targetType: 'quote', metadata: { new_status: newStatus, previous_status: 'pending', action: body.action, rejection_reason: body.rejection_reason, name: quote.name } })
+  await logActivity(event, { type: 'quote_moderated', userId: api.userId, targetId: quoteId, targetType: 'quote', metadata: { new_status: newStatus, previous_status: 'pending', action: body.action, rejection_reason: body.rejection_reason, review_checks: body.review_checks ?? null, name: quote.name } })
 
   let autoTagResult: { matchedTagNames: string[], attachedCount: number } | null = null
   if (body.action === 'approve') {

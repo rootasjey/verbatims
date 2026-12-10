@@ -321,9 +321,18 @@ export const createQuoteOccurrenceSchema = quoteOccurrenceFields
 export const updateQuoteOccurrenceSchema = quoteOccurrenceFields.partial()
 export const updateQuoteOccurrenceRequestSchema = updateQuoteOccurrenceSchema.extend({ occurrence_id: positiveInt })
 
+const quoteReviewChecksSchema = z.object({
+  witness: z.boolean(),
+  text: z.boolean(),
+  context: z.boolean(),
+  attribution: z.boolean(),
+  translation: z.boolean(),
+})
+
 export const moderateQuoteSchema = z.object({
   action: z.enum(['approve', 'reject']),
   rejection_reason: z.string().max(2000).trim().optional().nullable(),
+  review_checks: quoteReviewChecksSchema.optional(),
 })
 
 export const createCollectionSchema = z.object({

@@ -238,6 +238,13 @@
           <label class="mb-1.5 block font-sans text-sm font-500 text-gray-700 dark:text-gray-300">{{ $t('label_name') }}</label>
           <input v-model="form.name" type="text" :placeholder="$t('placeholder_name') as string" class="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 font-sans text-sm text-gray-900 placeholder-gray-400 outline-none transition focus-visible:ring-2 focus-visible:ring-stone-500/70 dark:border-neutral-700 dark:bg-neutral-900 dark:text-gray-100 dark:placeholder-gray-500" />
         </div>
+        <div v-if="!editingKey">
+          <label for="api-key-owner" class="mb-1.5 block font-sans text-sm font-500 text-gray-700 dark:text-gray-300">{{ $t('label_owner') }}</label>
+          <select id="api-key-owner" v-model.number="form.userId" class="min-h-11 w-full rounded-lg border border-gray-300 bg-white px-3 font-sans text-sm text-gray-900 outline-none focus-visible:ring-2 focus-visible:ring-stone-500/70 dark:border-neutral-700 dark:bg-neutral-900 dark:text-gray-100">
+            <option v-for="principal in principals" :key="principal.id" :value="principal.id">#{{ principal.id }} · {{ principal.name }} · {{ principal.role }}</option>
+          </select>
+          <p class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">{{ $t('owner_help') }}</p>
+        </div>
         <div>
           <label class="mb-1.5 block font-sans text-sm font-500 text-gray-700 dark:text-gray-300">{{ $t('label_tier') }}</label>
           <NCombobox v-model="selectedTierOption" :items="tierOptions" by="value" :_combobox-list="{ class: 'min-w-[220px]' }" :_combobox-trigger="{ btn: 'outline-gray', size: 'md', trailing: 'i-lucide-chevron-down', class: 'min-h-11 w-full justify-between rounded-lg font-sans text-sm' }">
@@ -330,6 +337,8 @@ definePageMeta({ layout: 'admin', middleware: 'admin' })
 const { $t } = useI18n()
 useHead({ title: $t('meta_title') as string })
 const { showErrorToast } = useErrorToast()
+const { user: sessionUser } = useUserSession()
+const principals = ref<Array<{ id: number; name: string; role: string }>>([])
 
 const loading = ref(false)
 const keys = ref<any[]>([])
@@ -382,6 +391,8 @@ const deleting = ref(false)
 const availablePermissions = computed(() => [
   { label: String($t('perm_read')), value: 'read' },
   { label: String($t('perm_read_provenance')), value: 'read:provenance' },
+  { label: String($t('perm_propose_quotes')), value: 'propose:quotes' },
+  { label: String($t('perm_apply_quote_proposals')), value: 'apply:quote-proposals' },
   { label: String($t('perm_quotes')), value: 'write:quotes' },
   { label: String($t('perm_delete_quotes')), value: 'delete:quotes' },
   { label: String($t('perm_sources')), value: 'write:sources' },
@@ -415,6 +426,14 @@ const permissionSections = computed(() => [
       { label: String($t('permissions_row_provenance')), scopes: ['read:provenance'] },
       { label: String($t('permissions_row_all')), scopes: ['*'] },
     ],
+  },
+  {
+    label: String($t('permissions_group_quote_proposals')),
+    columns: [
+      { label: String($t('permissions_column_propose')) },
+      { label: String($t('permissions_column_apply')) },
+    ],
+    rows: [{ label: String($t('permissions_row_quote_proposals')), scopes: ['propose:quotes', 'apply:quote-proposals'] }],
   },
   {
     label: String($t('permissions_group_content')),
@@ -496,6 +515,7 @@ const tierOptions = computed(() => [
 
 const form = reactive({
   name: '',
+  userId: 0,
   tier: 'free',
   permissions: ['read'],
   readRateLimit: 1000,
@@ -534,6 +554,7 @@ const formatDate = (ts: number | string | null | undefined) => {
 
 const resetForm = () => {
   form.name = ''
+  form.userId = Number(sessionUser.value?.id ?? principals.value[0]?.id ?? 0)
   form.tier = 'free'
   form.permissions = ['read']
   form.readRateLimit = 1000
@@ -621,6 +642,7 @@ const save = async () => {
         method: 'POST',
         body: {
           name: form.name.trim(),
+          user_id: form.userId,
           tier: form.tier,
           permissions: form.permissions,
           readRateLimit: form.readRateLimit,
@@ -675,6 +697,17 @@ const loadKeys = async () => {
   }
 }
 
+const loadPrincipals = async () => {
+  try {
+    const res: any = await $fetch('/api/admin/api-key-principals')
+    principals.value = res.data ?? []
+    if (!form.userId) form.userId = Number(sessionUser.value?.id ?? principals.value[0]?.id ?? 0)
+  } catch (e) {
+    console.error('Failed to load API key principals', e)
+    showErrorToast(e, String($t('error_load')))
+  }
+}
+
 const onPageJump = (page: number) => {
   currentPage.value = page
 }
@@ -707,5 +740,5 @@ onUnmounted(() => {
 })
 
 watchDebounced([currentPage, searchQuery], () => { loadKeys() }, { debounce: 300 })
-onMounted(() => { loadKeys() })
+onMounted(() => { loadKeys(); loadPrincipals() })
 </script>

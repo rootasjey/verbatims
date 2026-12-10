@@ -35,6 +35,7 @@ export default defineEventHandler(async (event) => {
       return fields
     }),
   })
+  if (!payload.language) throwServer(400, 'Quote language must be specified and reviewed in the proposal')
   if (payload.new_author || payload.new_reference) throwServer(400, 'Quote proposals must reference existing authors and works')
   if (payload.attributions.some(attribution => attribution.status !== 'unverified')) {
     throwServer(400, 'Proposed attributions must remain unverified until editorial review')
@@ -61,21 +62,28 @@ export default defineEventHandler(async (event) => {
     if (knownTags.length !== tagIds.length) throwServer(400, 'One or more tag IDs are invalid')
   }
 
-  const latest = await db.select().from(schema.quoteProposals).orderBy(desc(schema.quoteProposals.version), desc(schema.quoteProposals.id)).get()
-  if ((!latest && previousId !== null) || (latest && previousId !== latest.id)) throwServer(409, 'A new proposal version must link to the latest proposal')
+  const previous = previousId === null
+    ? undefined
+    : await db.select().from(schema.quoteProposals).where(eq(schema.quoteProposals.id, previousId)).get()
+  if (previousId !== null && !previous) throwServer(404, 'Previous proposal not found')
+  if (previous?.appliedAt) throwServer(409, 'An applied proposal version cannot be revised')
+  const chainId = previous?.chainId ?? crypto.randomUUID()
+  const latest = await db.select().from(schema.quoteProposals).where(eq(schema.quoteProposals.chainId, chainId))
+    .orderBy(desc(schema.quoteProposals.version), desc(schema.quoteProposals.id)).get()
+  if ((!latest && previousId !== null) || (latest && previousId !== latest.id)) throwServer(409, 'A new proposal version must link to the latest proposal in its chain')
   const version = (latest?.version ?? 0) + 1
   const immutablePayload = { ...payload, source_locators: locatorEvidence }
-  const fingerprint = await hashQuoteCreationPayload({ version, previous_proposal_id: previousId, payload: immutablePayload })
+  const fingerprint = await hashQuoteCreationPayload({ chain_id: chainId, version, previous_proposal_id: previousId, payload: immutablePayload })
 
   let created: { id: number } | undefined
   try {
     [created] = await db.insert(schema.quoteProposals).values({
-      version, previousProposalId: previousId, payload: JSON.stringify(immutablePayload), fingerprint, proposedBy: api.userId,
+      chainId, version, previousProposalId: previousId, payload: JSON.stringify(immutablePayload), fingerprint, proposedBy: api.userId,
     }).returning({ id: schema.quoteProposals.id })
   } catch (error) {
     if (String((error as Error)?.message).includes('version chain is no longer current')) throwServer(409, 'A concurrent proposal changed the version chain; retry using its latest proposal')
     throw error
   }
   setResponseStatus(event, 201)
-  return { success: true, data: { id: created!.id, version, previous_proposal_id: previousId, payload: immutablePayload, fingerprint, proposed_by: api.userId } }
+  return { success: true, data: { id: created!.id, chain_id: chainId, version, previous_proposal_id: previousId, payload: immutablePayload, fingerprint, proposed_by: api.userId } }
 })

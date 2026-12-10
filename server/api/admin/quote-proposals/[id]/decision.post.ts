@@ -13,8 +13,9 @@ export default defineEventHandler(async (event) => {
   if (proposal.appliedAt) throwServer(409, 'An applied proposal cannot receive another decision')
   if (body.decision === 'approved') {
     const latestProposal = await db.select({ id: schema.quoteProposals.id }).from(schema.quoteProposals)
+      .where(eq(schema.quoteProposals.chainId, proposal.chainId))
       .orderBy(desc(schema.quoteProposals.version), desc(schema.quoteProposals.id)).get()
-    if (latestProposal?.id !== proposal.id) throwServer(409, 'Only the latest proposal version can be approved')
+    if (latestProposal?.id !== proposal.id) throwServer(409, 'Only the latest proposal version in its chain can be approved')
   }
   if (body.decision === 'approved' && proposal.proposedBy === user.id) throwServer(403, 'The proposer cannot approve their own proposal')
   const reviewChecks = body.review_checks

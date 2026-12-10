@@ -3,7 +3,6 @@ import { db, schema } from 'hub:db'
 import { requireApiPermission } from '~~/server/utils/api-key'
 import { getAuditedBatchRow, runApiAuditedBatch } from '~~/server/utils/api-editorial-audit'
 import { buildQuoteCreationStatements, hashQuoteCreationPayload, isQuoteNameConflictError } from '~~/server/utils/quote-creation'
-import { detectSubmittedQuoteLanguage } from '~~/server/utils/quote-language'
 import type { CreateQuoteSourceData } from '~~/shared/types/quote'
 
 export default defineEventHandler(async (event) => {
@@ -15,8 +14,9 @@ export default defineEventHandler(async (event) => {
   if (!proposal) throwServer(404, 'Proposal not found')
   if (proposal.appliedAt && proposal.appliedQuoteId) return { success: true, result: 'already_applied', proposal_id: proposalId, quote_id: proposal.appliedQuoteId }
   const latestProposal = await db.select({ id: schema.quoteProposals.id }).from(schema.quoteProposals)
+    .where(eq(schema.quoteProposals.chainId, proposal.chainId))
     .orderBy(desc(schema.quoteProposals.version), desc(schema.quoteProposals.id)).get()
-  if (latestProposal?.id !== proposal.id) throwServer(409, 'Only the latest proposal version can be applied')
+  if (latestProposal?.id !== proposal.id) throwServer(409, 'Only the latest proposal version in its chain can be applied')
 
   const decision = await db.select().from(schema.quoteProposalDecisions)
     .where(and(eq(schema.quoteProposalDecisions.proposalId, proposalId), eq(schema.quoteProposalDecisions.fingerprint, proposal.fingerprint), eq(schema.quoteProposalDecisions.decision, 'approved')))
@@ -26,7 +26,7 @@ export default defineEventHandler(async (event) => {
 
   const payload = JSON.parse(proposal.payload) as {
     name: string
-    language?: string
+    language: string
     attributions: Array<{ author_id: number | null; reference_id: number | null; is_primary: boolean; notes?: string | null }>
     sources: Array<{ source_type?: string; source_medium?: string | null; source_url?: string | null; label?: string | null; locator_type?: string | null; locator_value?: string | null; translator_name?: string | null; notes?: string | null }>
     tags?: number[]
@@ -39,7 +39,7 @@ export default defineEventHandler(async (event) => {
     requestKey,
     userId: proposal.proposedBy,
     payloadHash,
-    quote: { name: payload.name, language: payload.language ?? await detectSubmittedQuoteLanguage(event, payload.name), status: 'pending' },
+    quote: { name: payload.name, language: payload.language, status: 'pending' },
     authorId: primary.author_id,
     referenceId: primary.reference_id,
     primaryAttribution: { status: 'unverified', notes: primary.notes ?? null },
@@ -56,12 +56,16 @@ export default defineEventHandler(async (event) => {
     appliedAt,
     applicationId,
     appliedQuoteId: sql`(SELECT quote_id FROM quote_creation_requests WHERE request_key = ${requestKey})`,
+    appliedDecisionId: decision.id,
+    appliedBy: api.userId,
   }).where(and(
     eq(schema.quoteProposals.id, proposalId),
     eq(schema.quoteProposals.fingerprint, proposal.fingerprint),
     isNull(schema.quoteProposals.appliedAt),
     sql`EXISTS (SELECT 1 FROM quote_proposal_decisions WHERE proposal_id = ${proposalId} AND fingerprint = ${proposal.fingerprint} AND decision = 'approved' AND expires_at > unixepoch())`,
+    sql`EXISTS (SELECT 1 FROM quote_proposal_decisions WHERE id = ${decision.id} AND decided_by != ${api.userId})`,
     sql`NOT EXISTS (SELECT 1 FROM quote_proposal_decisions WHERE proposal_id = ${proposalId} AND decision = 'rejected')`,
+    sql`EXISTS (SELECT 1 FROM quote_proposals current JOIN quote_proposals latest ON latest.chain_id = current.chain_id WHERE current.id = ${proposalId} AND latest.id = current.id AND latest.version = (SELECT MAX(version) FROM quote_proposals WHERE chain_id = current.chain_id))`,
   )).returning({ id: schema.quoteProposals.id })
 
   try {

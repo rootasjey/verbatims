@@ -341,6 +341,7 @@ const adminNavGroups = computed<AdminNavGroup[]>(() => [
     to: '/admin/quotes/pending',
     items: [
       { to: '/admin/quotes/pending', label: String($t('admin.nav.pending')), count: pendingCount.value },
+      { to: '/admin/quote-proposals', label: String($t('admin.nav.quote_proposals')) },
       { to: '/admin/quotes/published', label: String($t('admin.nav.published')), count: publishedCount.value },
       { to: '/admin/quotes/drafts', label: String($t('admin.nav.drafts')), count: draftCount.value },
       { to: '/admin/social-queue', label: String($t('admin.nav.social_queue')), count: socialQueueCount.value },
