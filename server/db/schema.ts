@@ -862,6 +862,31 @@ export const quoteCorrectionApplyAttempts = sqliteTable('quote_correction_apply_
   occurredAt: integer('occurred_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
 }, table => ({ proposalIdx: index('idx_quote_correction_attempts_proposal').on(table.proposalId) }))
 
+export const quoteProposals = sqliteTable('quote_proposals', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  version: integer('version').notNull(),
+  previousProposalId: integer('previous_proposal_id'),
+  payload: text('payload').notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  proposedBy: integer('proposed_by').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  appliedAt: integer('applied_at', { mode: 'timestamp' }),
+  appliedQuoteId: integer('applied_quote_id'),
+  applicationId: text('application_id'),
+}, table => ({ previousIdx: index('idx_quote_proposals_previous').on(table.previousProposalId) }))
+
+export const quoteProposalDecisions = sqliteTable('quote_proposal_decisions', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  proposalId: integer('proposal_id').notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  decision: text('decision', { enum: ['approved', 'rejected'] }).notNull(),
+  decidedBy: integer('decided_by').notNull(),
+  decidedAt: integer('decided_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  expiresAt: integer('expires_at', { mode: 'timestamp' }),
+  reason: text('reason'),
+  reviewChecks: text('review_checks'),
+}, table => ({ proposalIdx: index('idx_quote_proposal_decisions_proposal').on(table.proposalId) }))
+
 export const themeEnrichmentJobs = sqliteTable('theme_enrichment_jobs', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   themeId: integer('theme_id').notNull().references(() => themes.id, { onDelete: 'cascade' }),

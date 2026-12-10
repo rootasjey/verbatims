@@ -4,6 +4,7 @@ import { moderateQuoteSchema } from '../../../../validation/schemas'
 import { autoTagQuoteById } from '~~/server/utils/tagging'
 import { logActivity } from '~~/server/utils/activity-log'
 import { runApiAuditedBatch } from '~~/server/utils/api-editorial-audit'
+import { assertQuoteProposalModeratorSeparation } from '~~/server/utils/quote-proposal-moderation'
 
 defineRouteMeta({
   openAPI: {
@@ -60,6 +61,7 @@ export default defineEventHandler(async (event) => {
     .get()
 
   if (!quote) throwServer(404, 'Quote not found or not pending moderation')
+  await assertQuoteProposalModeratorSeparation(quoteId, api.userId)
 
   const newStatus = body.action === 'approve' ? 'approved' : 'rejected'
 

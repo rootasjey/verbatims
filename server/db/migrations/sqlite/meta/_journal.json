@@ -407,6 +407,13 @@
       "when": 1795484078000,
       "tag": "0069_quote_correction_review_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "6",
+      "when": 1795484078001,
+      "tag": "0070_quote_proposals",
+      "breakpoints": true
     }
   ]
 }

@@ -5,6 +5,7 @@ import { autoTagQuoteById } from '~~/server/utils/tagging'
 import { moderateQuoteSchema } from '../../../../validation/schemas'
 import { logActivity } from '~~/server/utils/activity-log'
 import { runWebEditorialAuditedBatch } from '~~/server/utils/api-editorial-audit'
+import { assertQuoteProposalModeratorSeparation } from '~~/server/utils/quote-proposal-moderation'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -26,6 +27,7 @@ export default defineEventHandler(async (event) => {
       .get()
 
     if (!quote) throwServer(404, 'Quote not found or not pending moderation')
+    await assertQuoteProposalModeratorSeparation(parseInt(quoteId), user.id)
     
     // Update quote status
     const newStatus = body.action === 'approve' ? 'approved' : 'rejected'
