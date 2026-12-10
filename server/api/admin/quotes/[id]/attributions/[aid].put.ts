@@ -23,7 +23,7 @@ export default defineEventHandler(async (event) => {
 
   const verified = body.status !== undefined && body.status !== 'unverified'
   const statements = []
-  if (body.is_primary) statements.push(db.update(schema.quoteAttributions).set({ isPrimary: false, updatedAt: new Date() }).where(eq(schema.quoteAttributions.quoteId, quoteId)))
+  if (body.is_primary && !attribution.isPrimary) statements.push(db.update(schema.quoteAttributions).set({ isPrimary: false, updatedAt: new Date() }).where(eq(schema.quoteAttributions.quoteId, quoteId)))
   statements.push(db.update(schema.quoteAttributions).set({
     ...(body.author_id !== undefined ? { authorId: body.author_id } : {}),
     ...(body.reference_id !== undefined ? { referenceId: body.reference_id } : {}),

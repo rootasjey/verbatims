@@ -1581,26 +1581,30 @@ BEGIN
   SELECT RAISE(ABORT, 'Quote proposal creation audit record is missing') WHERE NOT EXISTS (SELECT 1 FROM quote_editorial_audit_events e WHERE e.action = 'create' AND e.target_type = 'quote' AND e.target_id = CAST(NEW.applied_quote_id AS TEXT));
 END;
 CREATE TRIGGER IF NOT EXISTS quote_proposal_pending_text_guard BEFORE UPDATE OF name, language ON quotes
-WHEN OLD.status = 'pending' AND EXISTS (SELECT 1 FROM quote_proposals p WHERE p.applied_quote_id = OLD.id AND p.applied_at IS NOT NULL)
+WHEN OLD.status IN ('pending', 'draft') AND EXISTS (SELECT 1 FROM quote_proposals p WHERE p.applied_quote_id = OLD.id AND p.applied_at IS NOT NULL)
   AND (NEW.name IS NOT OLD.name OR NEW.language IS NOT OLD.language)
-BEGIN SELECT RAISE(ABORT, 'Approved quote proposal text is immutable while pending'); END;
+BEGIN SELECT RAISE(ABORT, 'Approved quote proposal text is immutable before publication'); END;
+CREATE TRIGGER IF NOT EXISTS quote_proposal_withdraw_guard BEFORE UPDATE OF status ON quotes
+WHEN OLD.status = 'pending' AND NEW.status = 'draft'
+  AND EXISTS (SELECT 1 FROM quote_proposals p WHERE p.applied_quote_id = OLD.id AND p.applied_at IS NOT NULL)
+BEGIN SELECT RAISE(ABORT, 'An applied quote proposal cannot be withdrawn before publication'); END;
 CREATE TRIGGER IF NOT EXISTS quote_proposal_pending_attribution_guard BEFORE UPDATE ON quote_attributions
 WHEN EXISTS (SELECT 1 FROM quote_proposals p JOIN quotes q ON q.id = p.applied_quote_id
-  WHERE p.applied_quote_id = OLD.quote_id AND p.applied_at IS NOT NULL AND q.status = 'pending')
+  WHERE p.applied_quote_id = OLD.quote_id AND p.applied_at IS NOT NULL AND q.status IN ('pending', 'draft'))
   AND (OLD.quote_id IS NOT NEW.quote_id OR OLD.author_id IS NOT NEW.author_id OR OLD.reference_id IS NOT NEW.reference_id
     OR OLD.is_primary IS NOT NEW.is_primary OR OLD.notes IS NOT NEW.notes)
 BEGIN SELECT RAISE(ABORT, 'Approved quote proposal attribution is immutable while pending'); END;
 CREATE TRIGGER IF NOT EXISTS quote_proposal_pending_attribution_insert_guard BEFORE INSERT ON quote_attributions
 WHEN EXISTS (SELECT 1 FROM quote_proposals p JOIN quotes q ON q.id = p.applied_quote_id
-  WHERE p.applied_quote_id = NEW.quote_id AND p.applied_at IS NOT NULL AND q.status = 'pending')
+  WHERE p.applied_quote_id = NEW.quote_id AND p.applied_at IS NOT NULL AND q.status IN ('pending', 'draft'))
 BEGIN SELECT RAISE(ABORT, 'Approved quote proposal attribution is immutable while pending'); END;
 CREATE TRIGGER IF NOT EXISTS quote_proposal_pending_attribution_delete_guard BEFORE DELETE ON quote_attributions
 WHEN EXISTS (SELECT 1 FROM quote_proposals p JOIN quotes q ON q.id = p.applied_quote_id
-  WHERE p.applied_quote_id = OLD.quote_id AND p.applied_at IS NOT NULL AND q.status = 'pending')
+  WHERE p.applied_quote_id = OLD.quote_id AND p.applied_at IS NOT NULL AND q.status IN ('pending', 'draft'))
 BEGIN SELECT RAISE(ABORT, 'Approved quote proposal attribution is immutable while pending'); END;
 CREATE TRIGGER IF NOT EXISTS quote_proposal_pending_source_guard BEFORE UPDATE ON quote_sources
 WHEN EXISTS (SELECT 1 FROM quote_proposals p JOIN quotes q ON q.id = p.applied_quote_id
-  WHERE p.applied_quote_id = OLD.quote_id AND p.applied_at IS NOT NULL AND q.status = 'pending')
+  WHERE p.applied_quote_id = OLD.quote_id AND p.applied_at IS NOT NULL AND q.status IN ('pending', 'draft'))
   AND (OLD.quote_id IS NOT NEW.quote_id OR OLD.attribution_id IS NOT NEW.attribution_id OR OLD.occurrence_id IS NOT NEW.occurrence_id
     OR OLD.source_type IS NOT NEW.source_type OR OLD.source_medium IS NOT NEW.source_medium OR OLD.source_url IS NOT NEW.source_url
     OR OLD.label IS NOT NEW.label OR OLD.translator_name IS NOT NEW.translator_name OR OLD.notes IS NOT NEW.notes
@@ -1608,16 +1612,16 @@ WHEN EXISTS (SELECT 1 FROM quote_proposals p JOIN quotes q ON q.id = p.applied_q
 BEGIN SELECT RAISE(ABORT, 'Approved quote proposal source is immutable while pending'); END;
 CREATE TRIGGER IF NOT EXISTS quote_proposal_pending_source_insert_guard BEFORE INSERT ON quote_sources
 WHEN EXISTS (SELECT 1 FROM quote_proposals p JOIN quotes q ON q.id = p.applied_quote_id
-  WHERE p.applied_quote_id = NEW.quote_id AND p.applied_at IS NOT NULL AND q.status = 'pending')
+  WHERE p.applied_quote_id = NEW.quote_id AND p.applied_at IS NOT NULL AND q.status IN ('pending', 'draft'))
 BEGIN SELECT RAISE(ABORT, 'Approved quote proposal source is immutable while pending'); END;
 CREATE TRIGGER IF NOT EXISTS quote_proposal_pending_source_delete_guard BEFORE DELETE ON quote_sources
 WHEN EXISTS (SELECT 1 FROM quote_proposals p JOIN quotes q ON q.id = p.applied_quote_id
-  WHERE p.applied_quote_id = OLD.quote_id AND p.applied_at IS NOT NULL AND q.status = 'pending')
+  WHERE p.applied_quote_id = OLD.quote_id AND p.applied_at IS NOT NULL AND q.status IN ('pending', 'draft'))
 BEGIN SELECT RAISE(ABORT, 'Approved quote proposal source is immutable while pending'); END;
 CREATE TRIGGER IF NOT EXISTS quote_proposal_pending_source_locator_guard BEFORE UPDATE OF locator_type, locator_value ON quote_sources
 WHEN (OLD.locator_type IS NOT NEW.locator_type OR OLD.locator_value IS NOT NEW.locator_value)
   AND EXISTS (SELECT 1 FROM quote_proposals p JOIN quotes q ON q.id = p.applied_quote_id
-    WHERE p.applied_quote_id = OLD.quote_id AND p.applied_at IS NOT NULL AND q.status = 'pending')
+    WHERE p.applied_quote_id = OLD.quote_id AND p.applied_at IS NOT NULL AND q.status IN ('pending', 'draft'))
 BEGIN
   SELECT RAISE(ABORT, 'Only an initially unknown quote proposal locator can be resolved while pending') WHERE OLD.locator_type IS NOT NULL OR OLD.locator_value IS NOT NULL OR NEW.locator_type IS NULL OR NEW.locator_value IS NULL
     OR NOT EXISTS (
@@ -1627,9 +1631,29 @@ BEGIN
       WHERE p.applied_quote_id = OLD.quote_id AND json_extract(locator.value, '$.status') = 'unknown'
     );
 END;
+CREATE TRIGGER IF NOT EXISTS quote_proposal_pending_occurrence_update_guard BEFORE UPDATE ON quote_occurrences
+WHEN EXISTS (SELECT 1 FROM quote_proposals p JOIN quotes q ON q.id = p.applied_quote_id
+  WHERE p.applied_quote_id = OLD.quote_id AND p.applied_at IS NOT NULL AND q.status IN ('pending', 'draft'))
+BEGIN SELECT RAISE(ABORT, 'Approved quote proposal context is immutable before publication'); END;
+CREATE TRIGGER IF NOT EXISTS quote_proposal_pending_occurrence_insert_guard BEFORE INSERT ON quote_occurrences
+WHEN EXISTS (SELECT 1 FROM quote_proposals p JOIN quotes q ON q.id = p.applied_quote_id
+  WHERE p.applied_quote_id = NEW.quote_id AND p.applied_at IS NOT NULL AND q.status IN ('pending', 'draft'))
+BEGIN SELECT RAISE(ABORT, 'Approved quote proposal context is immutable before publication'); END;
+CREATE TRIGGER IF NOT EXISTS quote_proposal_pending_occurrence_delete_guard BEFORE DELETE ON quote_occurrences
+WHEN EXISTS (SELECT 1 FROM quote_proposals p JOIN quotes q ON q.id = p.applied_quote_id
+  WHERE p.applied_quote_id = OLD.quote_id AND p.applied_at IS NOT NULL AND q.status IN ('pending', 'draft'))
+BEGIN SELECT RAISE(ABORT, 'Approved quote proposal context is immutable before publication'); END;
 CREATE TRIGGER IF NOT EXISTS quote_proposal_publication_guard BEFORE UPDATE OF status ON quotes
 WHEN NEW.status = 'approved' AND EXISTS (SELECT 1 FROM quote_proposals p WHERE p.applied_quote_id = OLD.id AND p.applied_at IS NOT NULL)
 BEGIN
+  SELECT RAISE(ABORT, 'Approved quote proposal context must match the applied proposal') WHERE EXISTS (
+    SELECT 1 FROM quote_proposals p WHERE p.applied_quote_id = OLD.id AND p.applied_at IS NOT NULL
+      AND ((json_extract(p.payload, '$.context') IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM quote_occurrences o WHERE o.quote_id = OLD.id AND o.context = json_extract(p.payload, '$.context')
+      )) OR (json_extract(p.payload, '$.context') IS NULL AND EXISTS (
+        SELECT 1 FROM quote_occurrences o WHERE o.quote_id = OLD.id AND o.context IS NOT NULL
+      )))
+  );
   SELECT RAISE(ABORT, 'Independent final editorial review is required') WHERE NOT EXISTS (SELECT 1 FROM quote_proposal_publication_reviews r WHERE r.quote_id = OLD.id AND r.reviewed_by = NEW.moderator_id);
   SELECT RAISE(ABORT, 'Quote proposal provenance must be verified before publication') WHERE EXISTS (SELECT 1 FROM quote_sources s WHERE s.quote_id = OLD.id AND s.verification_status NOT IN ('manually_verified', 'externally_verified'))
     OR EXISTS (SELECT 1 FROM quote_attributions a WHERE a.quote_id = OLD.id AND a.status NOT IN ('manually_verified', 'externally_verified'))

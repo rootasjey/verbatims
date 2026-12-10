@@ -9,28 +9,34 @@ let createRoute: (event: any) => Promise<any>
 let decisionRoute: (event: any) => Promise<any>
 let applyRoute: (event: any) => Promise<any>
 let listRoute: (event: any) => Promise<any>
+let withdrawRoute: (event: any) => Promise<any>
+let attributionUpdateRoute: (event: any) => Promise<any>
+let bulkModerateRoute: (event: any) => Promise<any>
 let assertModeratorSeparation: (quoteId: number, moderatorId: number) => Promise<void>
 let assertPublicationReady: (quoteId: number) => Promise<void>
-let buildPublicationReview: (quoteId: number, reviewerId: number, checks: Record<string, unknown>) => Promise<any>
 
 vi.mock('hub:db', async () => ({ get db() { return testDb.db }, schema: await import('../../db/schema') }))
 
 beforeAll(async () => {
   vi.stubGlobal('defineEventHandler', (handler: (event: any) => unknown) => handler)
   vi.stubGlobal('readBody', async (event: any) => event.body)
+  vi.stubGlobal('readValidatedBody', async (event: any, parse: (body: unknown) => unknown) => parse(event.body))
   vi.stubGlobal('getQuery', (event: any) => event.query ?? {})
   vi.stubGlobal('setResponseStatus', (event: any, status: number) => { event.statusCode = status })
   vi.stubGlobal('getRouterParam', (event: any, key: string) => event.params?.[key])
   vi.stubGlobal('getHeader', (event: any, name: string) => event.node?.req?.headers?.[name.toLowerCase()])
   vi.stubGlobal('requireModerator', async (event: any) => ({ user: event.moderator }))
+  vi.stubGlobal('requireAuth', async (event: any) => ({ user: event.user }))
   vi.stubGlobal('throwServer', (statusCode: number, message: string) => { throw Object.assign(new Error(message), { statusCode }) })
   createRoute = (await import('../../api/v1/quote-proposals/index.post')).default as any
   decisionRoute = (await import('../../api/admin/quote-proposals/[id]/decision.post')).default as any
   applyRoute = (await import('../../api/v1/quote-proposals/[id]/apply.post')).default as any
   listRoute = (await import('../../api/admin/quote-proposals.get')).default as any
+  withdrawRoute = (await import('../../api/quotes/[id]/withdraw.post')).default as any
+  attributionUpdateRoute = (await import('../../api/admin/quotes/[id]/attributions/[aid].put')).default as any
+  bulkModerateRoute = (await import('../../api/admin/quotes/bulk-moderate.post')).default as any
   assertModeratorSeparation = (await import('../quote-proposal-moderation')).assertQuoteProposalModeratorSeparation
   assertPublicationReady = (await import('../quote-proposal-moderation')).assertQuoteProposalPublicationReady
-  buildPublicationReview = (await import('../quote-proposal-moderation')).buildQuoteProposalPublicationReview
 })
 
 afterAll(() => vi.unstubAllGlobals())
@@ -85,7 +91,9 @@ describe('agent quote proposal workflow', () => {
 
     const applyEvent = apiEvent(3, ['apply:quote-proposals'])
     applyEvent.params.id = String(proposed.data.id)
-    const applied = await applyRoute(applyEvent)
+    const concurrentApplications = await Promise.all([applyRoute(applyEvent), applyRoute(applyEvent)])
+    const applied = concurrentApplications.find(result => result.result === 'applied') ?? concurrentApplications[0]
+    expect(concurrentApplications.map(result => result.quote_id)).toEqual([applied.quote_id, applied.quote_id])
     expect(applied).toMatchObject({ success: true, result: 'applied', status: 'pending' })
     const quote = await testDb.db.select().from(testDb.schema.quotes).where(eq(testDb.schema.quotes.id, applied.quote_id)).get()
     expect(quote).toMatchObject({ name: body.name, status: 'pending', userId: 1 })
@@ -102,26 +110,53 @@ describe('agent quote proposal workflow', () => {
     expect(proposal?.payload).toContain(body.context)
     const occurrence = await testDb.db.select().from(testDb.schema.quoteOccurrences).where(eq(testDb.schema.quoteOccurrences.quoteId, applied.quote_id)).get()
     expect(occurrence?.context).toBe(body.context)
+    const currentListing = await listRoute({ query: {}, moderator: { id: 2, role: 'moderator' } })
+    expect(currentListing.data[0].currentContext).toBe(body.context)
+    await expect(withdrawRoute({ params: { id: String(applied.quote_id) }, user: { id: 1 }, node: { req: { headers: {} } } })).rejects.toMatchObject({ statusCode: 409 })
+    await expect(testDb.db.update(testDb.schema.quotes).set({ status: 'draft' }).where(eq(testDb.schema.quotes.id, applied.quote_id))).rejects.toThrow()
     await expect(testDb.db.update(testDb.schema.quoteSources).set({ sourceUrl: 'https://changed.example/witness' }).where(eq(testDb.schema.quoteSources.quoteId, applied.quote_id))).rejects.toThrow()
     await expect(testDb.db.update(testDb.schema.quoteAttributions).set({ authorId: null }).where(eq(testDb.schema.quoteAttributions.quoteId, applied.quote_id))).rejects.toThrow()
     await expect(testDb.db.update(testDb.schema.quoteSources).set({ locatorType: 'page', locatorValue: '99' }).where(eq(testDb.schema.quoteSources.id, sources[1]!.id))).rejects.toThrow()
+    await expect(testDb.db.update(testDb.schema.quoteOccurrences).set({ context: 'Altered context' }).where(eq(testDb.schema.quoteOccurrences.quoteId, applied.quote_id))).rejects.toThrow()
+    await expect(testDb.db.delete(testDb.schema.quoteOccurrences).where(eq(testDb.schema.quoteOccurrences.quoteId, applied.quote_id))).rejects.toThrow()
     const retry = await applyRoute(applyEvent)
     expect(retry).toMatchObject({ result: 'already_applied', quote_id: applied.quote_id })
     expect(await testDb.db.select().from(testDb.schema.quotes).all()).toHaveLength(1)
 
     await expect(assertPublicationReady(applied.quote_id)).rejects.toThrow('verify every proposed source')
     await testDb.db.update(testDb.schema.quoteSources).set({ verificationStatus: 'manually_verified' }).where(eq(testDb.schema.quoteSources.quoteId, applied.quote_id))
-    await testDb.db.update(testDb.schema.quoteAttributions).set({ status: 'manually_verified' }).where(eq(testDb.schema.quoteAttributions.quoteId, applied.quote_id))
+    const primaryAttribution = await testDb.db.select().from(testDb.schema.quoteAttributions).where(eq(testDb.schema.quoteAttributions.quoteId, applied.quote_id)).get()
+    await attributionUpdateRoute({
+      params: { id: String(applied.quote_id), aid: String(primaryAttribution!.id) },
+      moderator: { id: 2, role: 'moderator' },
+      body: { author_id: 1, status: 'manually_verified', is_primary: true },
+      node: { req: { headers: {} } },
+    })
+    expect((await testDb.db.select().from(testDb.schema.quoteAttributions).where(eq(testDb.schema.quoteAttributions.id, primaryAttribution!.id)).get())?.isPrimary).toBe(true)
     await expect(assertPublicationReady(applied.quote_id)).rejects.toThrow('Resolve unknown locators')
     await testDb.db.update(testDb.schema.quoteSources).set({ locatorType: 'page', locatorValue: '18' }).where(eq(testDb.schema.quoteSources.id, source!.id))
     await expect(assertPublicationReady(applied.quote_id)).resolves.toBeUndefined()
     await expect(testDb.db.update(testDb.schema.quotes).set({ name: 'Altered approved wording' }).where(eq(testDb.schema.quotes.id, applied.quote_id))).rejects.toThrow()
     const checks = { witness: true, text: true, context: true, attribution: true, translation: true }
-    const review = await buildPublicationReview(applied.quote_id, 4, checks)
     await expect(testDb.db.update(testDb.schema.quotes).set({ status: 'approved', moderatorId: 4 }).where(eq(testDb.schema.quotes.id, applied.quote_id))).rejects.toThrow()
-    expect(review).not.toBeNull()
-    await testDb.db.insert(testDb.schema.quoteProposalPublicationReviews).values(review!)
-    await testDb.db.update(testDb.schema.quotes).set({ status: 'approved', moderatorId: 4 }).where(eq(testDb.schema.quotes.id, applied.quote_id))
+    await testDb.db.insert(testDb.schema.quotes).values({ id: 20, name: 'Ordinary pending quotation.', language: 'en', status: 'pending', userId: 1 })
+    const bulkEvent = {
+      moderator: { id: 4, role: 'moderator' },
+      body: { quote_ids: [String(applied.quote_id), '20'], action: 'approve', review_checks: {} },
+      context: { source: 'admin_ui' },
+      node: { req: { headers: {} } },
+    }
+    await expect(bulkModerateRoute(bulkEvent)).rejects.toThrow('explicit final checks')
+    expect((await testDb.db.select().from(testDb.schema.quotes).all()).filter(item => item.status === 'pending')).toHaveLength(2)
+    const bulkResult = await bulkModerateRoute({
+      moderator: { id: 4, role: 'moderator' },
+      body: { quote_ids: [String(applied.quote_id), '20'], action: 'approve', review_checks: checks },
+      context: { source: 'admin_ui' },
+      node: { req: { headers: {} } },
+    })
+    expect(bulkResult.data.processed_count).toBe(2)
+    expect((await testDb.db.select().from(testDb.schema.quotes).all()).filter(item => item.status === 'approved')).toHaveLength(2)
+    expect(await testDb.db.select().from(testDb.schema.quoteProposalPublicationReviews).all()).toHaveLength(1)
   })
 
   it('requires an explained non-applicable locator', async () => {
@@ -131,6 +166,32 @@ describe('agent quote proposal workflow', () => {
       name: 'A quotation.', attributions: [{ author_id: 1, is_primary: true }],
       sources: [{ source_url: 'https://example.test/source', locator_status: 'not_applicable' }],
     }))).rejects.toThrow('needs a reason when its locator is not applicable')
+  })
+
+  it('rolls back application when a dependent record fails inside the audited batch', async () => {
+    await seedUser(testDb.db, { id: 1, email: 'rollback-proposer@test.cc' })
+    await seedUser(testDb.db, { id: 2, email: 'rollback-reviewer@test.cc', role: 'moderator' })
+    await seedUser(testDb.db, { id: 3, email: 'rollback-applier@test.cc' })
+    await seedAuthor(testDb.db, { id: 1 })
+    await testDb.db.insert(testDb.schema.tags).values({ id: 9999, name: 'temporary-rollback-tag', color: '#000000' })
+    const proposed = await createRoute(apiEvent(1, ['propose:quotes'], {
+      name: 'A quotation whose application must roll back.',
+      language: 'en',
+      attributions: [{ author_id: 1, is_primary: true }],
+      sources: [{ source_url: 'https://example.test/rollback', locator_status: 'unknown' }],
+      tags: [9999],
+    }))
+    const checks = { witness: true, text: true, context: true, attribution: true, translation: true }
+    await decisionRoute({ ...apiEvent(1, []), params: { id: String(proposed.data.id) }, moderator: { id: 2, role: 'moderator' }, body: { decision: 'approved', review_checks: checks } })
+    const applyEvent = apiEvent(3, ['apply:quote-proposals'])
+    applyEvent.params.id = String(proposed.data.id)
+    await testDb.db.delete(testDb.schema.tags).where(eq(testDb.schema.tags.id, 9999))
+    await expect(applyRoute(applyEvent)).rejects.toThrow()
+    expect(await testDb.db.select().from(testDb.schema.quotes).all()).toHaveLength(0)
+    expect(await testDb.db.select().from(testDb.schema.quoteCreationRequests).all()).toHaveLength(0)
+    const unchangedProposal = await testDb.db.select().from(testDb.schema.quoteProposals).where(eq(testDb.schema.quoteProposals.id, proposed.data.id)).get()
+    expect(unchangedProposal?.appliedAt).toBeNull()
+    expect(unchangedProposal?.appliedQuoteId).toBeNull()
   })
 
   it('requires an explicit language and rejects expired or finally rejected approvals', async () => {

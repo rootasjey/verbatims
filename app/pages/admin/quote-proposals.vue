@@ -21,7 +21,7 @@
         <details class="mt-4">
           <summary class="min-h-11 cursor-pointer py-3 text-sm font-medium text-gray-700 underline decoration-gray-300 underline-offset-4 dark:text-gray-300">{{ t('evidence') }}</summary>
           <div class="space-y-3 pb-3 text-sm">
-            <p><strong>{{ t('context') }}:</strong> {{ proposal.preview.context || t('none') }}</p>
+            <p><strong>{{ t('context') }}:</strong> {{ contextForReview(proposal) || t('none') }}</p>
             <ul class="list-disc space-y-2 pl-5">
               <li v-for="(source, index) in sourcesFor(proposal)" :key="index" class="break-words">
                 <strong>{{ source.label || source.source_url || t('unnamed_source') }}</strong>
@@ -118,6 +118,7 @@ function attributionSummary(proposal: any) {
   const entries = proposal.appliedAt ? proposal.currentAttributions : proposal.attributions
   return (entries ?? []).map((item: any) => [item.authorName ?? item.author_name, item.referenceName ?? item.reference_name].filter(Boolean).join(' · ') || `#${item.authorId ?? item.author_id ?? item.referenceId ?? item.reference_id}`).join(', ')
 }
+function contextForReview(proposal: any) { return proposal.appliedAt ? proposal.currentContext : proposal.preview.context }
 function sourcesFor(proposal: any) {
   if (!proposal.appliedAt) return proposal.preview.sources
   return (proposal.currentSources ?? []).map((source: any) => ({

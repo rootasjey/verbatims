@@ -12,6 +12,15 @@ export default defineEventHandler(async (event) => {
     }
     const quoteId = Number(idParam)
 
+    const appliedProposal = await db.select({ id: schema.quoteProposals.id })
+      .from(schema.quoteProposals)
+      .where(and(
+        eq(schema.quoteProposals.appliedQuoteId, quoteId),
+        eq(schema.quoteProposals.proposedBy, user.id),
+      ))
+      .get()
+    if (appliedProposal) throwServer(409, 'An applied quote proposal cannot be withdrawn before publication')
+
     // Ensure the quote exists, belongs to the user, and is currently pending
     const quote = await db.select({ id: schema.quotes.id })
       .from(schema.quotes)

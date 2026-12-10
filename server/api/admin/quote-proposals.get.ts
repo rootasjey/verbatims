@@ -32,6 +32,7 @@ export default defineEventHandler(async (event) => {
   const appliedQuotes = appliedQuoteIds.length ? await db.select({ id: schema.quotes.id, status: schema.quotes.status }).from(schema.quotes).where(inArray(schema.quotes.id, appliedQuoteIds)).all() : []
   const appliedSources = appliedQuoteIds.length ? await db.select().from(schema.quoteSources).where(inArray(schema.quoteSources.quoteId, appliedQuoteIds)).orderBy(asc(schema.quoteSources.id)).all() : []
   const appliedAttributions = appliedQuoteIds.length ? await db.select().from(schema.quoteAttributions).where(inArray(schema.quoteAttributions.quoteId, appliedQuoteIds)).orderBy(asc(schema.quoteAttributions.id)).all() : []
+  const appliedOccurrences = appliedQuoteIds.length ? await db.select().from(schema.quoteOccurrences).where(inArray(schema.quoteOccurrences.quoteId, appliedQuoteIds)).orderBy(asc(schema.quoteOccurrences.id)).all() : []
   return {
     success: true,
     data: proposals.map(proposal => ({
@@ -40,6 +41,7 @@ export default defineEventHandler(async (event) => {
       isLatest: latestByChain.get(proposal.chainId) === proposal.id,
       appliedQuoteStatus: appliedQuotes.find(quote => quote.id === proposal.appliedQuoteId)?.status ?? null,
       currentSources: appliedSources.filter(source => source.quoteId === proposal.appliedQuoteId),
+      currentContext: appliedOccurrences.find(occurrence => occurrence.quoteId === proposal.appliedQuoteId)?.context ?? null,
       currentAttributions: appliedAttributions.filter(attribution => attribution.quoteId === proposal.appliedQuoteId).map(item => ({
         ...item,
         authorName: authors.find(author => author.id === item.authorId)?.name ?? null,
