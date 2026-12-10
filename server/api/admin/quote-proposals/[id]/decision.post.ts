@@ -25,7 +25,7 @@ export default defineEventHandler(async (event) => {
   const recordedReviewChecks = reviewChecks ? Object.fromEntries(['witness', 'text', 'context', 'attribution', 'translation'].map(key => [key, reviewChecks[key] === true])) : null
   const latest = await db.select().from(schema.quoteProposalDecisions).where(eq(schema.quoteProposalDecisions.proposalId, proposalId)).orderBy(desc(schema.quoteProposalDecisions.id)).get()
   if (latest?.decision === 'rejected') throwServer(409, 'Rejected proposals cannot be decided again')
-  if (latest?.decision === 'approved' && latest.expiresAt && latest.expiresAt.getTime() > Date.now()) throwServer(409, 'Proposal already has a valid approval')
+  if (body.decision === 'approved' && latest?.decision === 'approved' && latest.expiresAt && latest.expiresAt.getTime() > Date.now()) throwServer(409, 'Proposal already has a valid approval')
   const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 2000) : ''
   if (body.decision === 'rejected' && !reason) throwServer(400, 'A rejection reason is required')
   const decidedAt = new Date()

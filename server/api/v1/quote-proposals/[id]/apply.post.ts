@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, sql } from 'drizzle-orm'
 import { db, schema } from 'hub:db'
 import { requireApiPermission } from '~~/server/utils/api-key'
 import { getAuditedBatchRow, runApiAuditedBatch } from '~~/server/utils/api-editorial-audit'
@@ -73,11 +73,6 @@ export default defineEventHandler(async (event) => {
   }).where(and(
     eq(schema.quoteProposals.id, proposalId),
     eq(schema.quoteProposals.fingerprint, proposal.fingerprint),
-    isNull(schema.quoteProposals.appliedAt),
-    sql`EXISTS (SELECT 1 FROM quote_proposal_decisions WHERE proposal_id = ${proposalId} AND fingerprint = ${proposal.fingerprint} AND decision = 'approved' AND expires_at > unixepoch())`,
-    sql`EXISTS (SELECT 1 FROM quote_proposal_decisions WHERE id = ${decision.id} AND decided_by != ${api.userId})`,
-    sql`NOT EXISTS (SELECT 1 FROM quote_proposal_decisions WHERE proposal_id = ${proposalId} AND decision = 'rejected')`,
-    sql`EXISTS (SELECT 1 FROM quote_proposals current JOIN quote_proposals latest ON latest.chain_id = current.chain_id WHERE current.id = ${proposalId} AND latest.id = current.id AND latest.version = (SELECT MAX(version) FROM quote_proposals WHERE chain_id = current.chain_id))`,
   )).returning({ id: schema.quoteProposals.id })
 
   try {

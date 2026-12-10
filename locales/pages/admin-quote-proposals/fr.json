@@ -35,6 +35,7 @@
   "reject_reason": "Motif du rejet",
   "rejected": "Rejetée",
   "approved_waiting": "Approuvée ; en attente d’application par une identité API distincte.",
+  "revoke_approval": "Révoquer l’approbation",
   "final_review_intro": "La proposition est devenue une citation en attente. Vérifiez ses sources et attributions enregistrées avant publication.",
   "final_separation": "Un modérateur différent de l’approbateur doit effectuer cette revue finale.",
   "publish": "Approuver et publier la citation",

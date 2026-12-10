@@ -35,6 +35,7 @@
   "reject_reason": "Reason for rejection",
   "rejected": "Rejected",
   "approved_waiting": "Approved; awaiting application by a separate API principal.",
+  "revoke_approval": "Revoke approval",
   "final_review_intro": "The proposal is now a pending quote. Verify its saved source and attribution records before publication.",
   "final_separation": "A moderator other than the approver must complete this final review.",
   "publish": "Approve and publish quote",

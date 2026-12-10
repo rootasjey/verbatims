@@ -70,7 +70,10 @@
           </div>
         </div>
         <p v-else-if="proposal.appliedAt && proposal.appliedQuoteStatus === 'approved'" class="mt-4 text-sm text-gray-600 dark:text-gray-400">{{ t('published') }}</p>
-        <p v-else-if="hasFinalDecision(proposal)" class="mt-4 text-sm text-gray-600 dark:text-gray-400">{{ decisionLabel(proposal) }}</p>
+        <div v-else-if="hasFinalDecision(proposal)" class="mt-4 flex flex-wrap items-center gap-3 text-sm text-gray-600 dark:text-gray-400">
+          <p>{{ decisionLabel(proposal) }}</p>
+          <button v-if="hasActiveApproval(proposal)" :disabled="busyId === proposal.id" class="min-h-11 rounded-md border border-gray-300 px-4 text-sm text-gray-700 disabled:opacity-50 dark:border-gray-700 dark:text-gray-300" @click="decide(proposal, 'rejected')">{{ t('revoke_approval') }}</button>
+        </div>
       </li>
     </ol>
     <div v-if="nextBeforeId" class="border-t border-gray-200 py-5 text-center dark:border-gray-800">
@@ -103,7 +106,11 @@ const checks = [
 ]
 
 function latestDecision(proposal: any) { return proposal.decisions?.at(-1) }
-function hasFinalDecision(proposal: any) { return latestDecision(proposal)?.decision === 'rejected' || (latestDecision(proposal)?.decision === 'approved' && latestDecision(proposal)?.expiresAt && new Date(latestDecision(proposal).expiresAt).getTime() > Date.now()) }
+function hasActiveApproval(proposal: any) {
+  const decision = latestDecision(proposal)
+  return decision?.decision === 'approved' && decision.expiresAt && new Date(decision.expiresAt).getTime() > Date.now()
+}
+function hasFinalDecision(proposal: any) { return latestDecision(proposal)?.decision === 'rejected' || hasActiveApproval(proposal) }
 function readyToApprove(id: number) { return checks.every(check => reviewChecks[id]?.[check.key]) }
 function setCheck(id: number, key: string, event: Event) {
   reviewChecks[id] ??= Object.fromEntries(checks.map(check => [check.key, false]))

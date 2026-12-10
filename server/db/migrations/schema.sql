@@ -1538,7 +1538,7 @@ CREATE INDEX IF NOT EXISTS idx_quote_proposal_decisions_proposal ON quote_propos
 CREATE TRIGGER IF NOT EXISTS quote_proposal_decisions_guard BEFORE INSERT ON quote_proposal_decisions
 WHEN NOT EXISTS (SELECT 1 FROM quote_proposals p WHERE p.id = NEW.proposal_id AND p.fingerprint = NEW.fingerprint AND p.applied_at IS NULL)
   OR EXISTS (SELECT 1 FROM quote_proposal_decisions d WHERE d.proposal_id = NEW.proposal_id AND d.decision = 'rejected')
-  OR EXISTS (SELECT 1 FROM quote_proposal_decisions d WHERE d.proposal_id = NEW.proposal_id AND d.decision = 'approved' AND d.expires_at > unixepoch())
+  OR (NEW.decision = 'approved' AND EXISTS (SELECT 1 FROM quote_proposal_decisions d WHERE d.proposal_id = NEW.proposal_id AND d.decision = 'approved' AND d.expires_at > unixepoch()))
   OR (NEW.decision = 'approved' AND (NEW.expires_at IS NULL OR NEW.expires_at <= unixepoch()))
   OR (NEW.decision = 'approved' AND EXISTS (SELECT 1 FROM quote_proposals p WHERE p.id = NEW.proposal_id AND p.proposed_by = NEW.decided_by))
   OR (NEW.decision = 'approved' AND NEW.proposal_id != (SELECT latest.id FROM quote_proposals current JOIN quote_proposals latest ON latest.chain_id = current.chain_id WHERE current.id = NEW.proposal_id ORDER BY latest.version DESC, latest.id DESC LIMIT 1))
