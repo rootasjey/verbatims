@@ -1,5 +1,5 @@
 import { db, schema } from 'hub:db'
-import { generateApiKey, validateApiKeyPermissions } from '~~/server/utils/api-key'
+import { generateApiKey, validateSelfManagedApiKeyPermissions } from '~~/server/utils/api-key'
 
 export default defineEventHandler(async (event) => {
   const { user } = await requireAuth(event)
@@ -12,7 +12,7 @@ export default defineEventHandler(async (event) => {
   const name = body.name.trim()
   const permissions = body.permissions === undefined
     ? ['read']
-    : validateApiKeyPermissions(body.permissions)
+    : validateSelfManagedApiKeyPermissions(body.permissions, user.role)
 
   const { plainKey, keyHash, keyPrefix } = generateApiKey()
 

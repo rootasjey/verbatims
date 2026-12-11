@@ -413,6 +413,9 @@ const availablePermissions = computed(() => [
   { label: String($t('perm_social_write')), value: 'social:write' },
   { label: String($t('perm_social_delete')), value: 'social:delete' },
   { label: String($t('perm_themes')), value: 'admin:themes' },
+  { label: String($t('perm_read_themes')), value: 'read:themes' },
+  { label: String($t('perm_propose_themes')), value: 'propose:theme-proposals' },
+  { label: String($t('perm_apply_theme_proposals')), value: 'apply:approved-theme-proposals' },
   { label: String($t('perm_delete_themes')), value: 'delete:themes' },
   { label: String($t('perm_all')), value: '*' },
 ])
@@ -465,10 +468,16 @@ const permissionSections = computed(() => [
   {
     label: String($t('permissions_group_themes')),
     columns: [
+      { label: String($t('permissions_column_read')) },
+      { label: String($t('permissions_column_propose')) },
+      { label: String($t('permissions_column_apply')) },
       { label: String($t('permissions_column_manage')) },
       { label: String($t('permissions_column_delete')) },
     ],
-    rows: [{ label: String($t('permissions_row_themes')), note: String($t('permissions_note_moderator')), noteTooltip: String($t('permissions_note_moderator_tooltip')), scopes: ['admin:themes', 'delete:themes'] }],
+    rows: [
+      { label: String($t('permissions_row_themes')), scopes: ['read:themes', null, null, 'admin:themes', 'delete:themes'] },
+      { label: String($t('permissions_row_theme_proposals')), scopes: [null, 'propose:theme-proposals', 'apply:approved-theme-proposals', null, null] },
+    ],
   },
 ])
 
@@ -495,6 +504,9 @@ const permissionIcons: Record<string, string> = {
   'social:write': 'i-lucide-send',
   'social:delete': 'i-lucide-trash-2',
   'admin:themes': 'i-lucide-panels-top-left',
+  'read:themes': 'i-lucide-eye',
+  'propose:theme-proposals': 'i-lucide-file-pen-line',
+  'apply:approved-theme-proposals': 'i-lucide-shield-check',
   'delete:themes': 'i-lucide-trash-2',
   '*': 'i-lucide-shield-check',
 }

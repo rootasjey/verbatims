@@ -10,6 +10,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 export type TestDb = {
   db: ReturnType<typeof drizzle>
   schema: typeof schema
+  client: ReturnType<typeof createClient>
 }
 
 export function createTestDb(): TestDb {
@@ -26,7 +27,25 @@ export function createTestDb(): TestDb {
 
   const db = drizzle(client)
 
-  return { db, schema }
+  return { db, schema, client }
+}
+
+export async function createTestDbWithThemeProposalMigration(): Promise<TestDb> {
+  const client = createClient({ url: ':memory:' })
+  const schemaSql = readFileSync(resolve(__dirname, '../../db/migrations/schema.sql'), 'utf-8')
+  const migrationMarker = schemaSql.indexOf('CREATE TABLE IF NOT EXISTS theme_proposals')
+  if (migrationMarker < 0) throw new Error('Theme proposal schema marker was not found')
+
+  const baseline = schemaSql.slice(0, migrationMarker)
+    .split('\n')
+    .filter(line => !line.startsWith('--') && !line.startsWith('-->'))
+    .join('\n')
+  await client.executeMultiple(baseline)
+  await client.executeMultiple(readFileSync(resolve(__dirname, '../../db/migrations/sqlite/0071_theme_proposal_workflow.sql'), 'utf-8'))
+  await client.executeMultiple(readFileSync(resolve(__dirname, '../../db/migrations/sqlite/0072_allow_independent_theme_proposals.sql'), 'utf-8'))
+  await client.executeMultiple(readFileSync(resolve(__dirname, '../../db/migrations/sqlite/0073_atomic_theme_proposal_expiration_audit.sql'), 'utf-8'))
+
+  return { db: drizzle(client), schema, client }
 }
 
 export function seedUser(db: TestDb['db'], overrides?: Partial<typeof schema.users.$inferInsert>) {

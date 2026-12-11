@@ -29,6 +29,9 @@ export const API_KEY_PERMISSIONS = [
   'social:write',
   'social:delete',
   'admin:themes',
+  'read:themes',
+  'propose:theme-proposals',
+  'apply:approved-theme-proposals',
   'delete:themes',
   'propose:quote-corrections',
   'apply:quote-corrections',
@@ -48,6 +51,15 @@ export function validateApiKeyPermissions(permissions: unknown): string[] {
   }
 
   return permissions as string[]
+}
+
+export function validateSelfManagedApiKeyPermissions(permissions: unknown, userRole: string): string[] {
+  const validated = validateApiKeyPermissions(permissions)
+  if (!['moderator', 'admin'].includes(userRole)
+    && validated.some(permission => permission === '*' || permission === 'apply:approved-theme-proposals')) {
+    throwServer(403, 'Only moderators or admins can grant wildcard or theme application permissions')
+  }
+  return validated
 }
 
 export function generateApiKey(): { plainKey: string; keyHash: string; keyPrefix: string } {
@@ -135,6 +147,12 @@ export async function validateApiKey(key: string): Promise<ApiKeyData | null> {
 export function requireApiPermission(apiKey: ApiKeyData, permission: string): void {
   if (!hasApiPermission(apiKey, permission)) {
     throwServer(403, `API key missing required permission: ${permission}`)
+  }
+}
+
+export function requireExplicitApiPermission(apiKey: ApiKeyData, permission: string): void {
+  if (!apiKey.permissions.includes(permission)) {
+    throwServer(403, `API key must have the explicit ${permission} permission`)
   }
 }
 

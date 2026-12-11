@@ -748,6 +748,61 @@ export const themeTranslations = sqliteTable('theme_translations', {
   uniqueThemeLang: uniqueIndex('idx_theme_translations_unique').on(table.themeId, table.language),
 }))
 
+export const themeProposals = sqliteTable('theme_proposals', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  operation: text('operation', { enum: ['create', 'update'] }).notNull(),
+  themeId: integer('theme_id'),
+  slug: text('slug').notNull(),
+  supersedesId: integer('supersedes_id'),
+  baseSnapshot: text('base_snapshot'),
+  payload: text('payload').notNull(),
+  digest: text('digest').notNull(),
+  proposedBy: integer('proposed_by').notNull(),
+  apiKeyId: integer('api_key_id').notNull(),
+  status: text('status', { enum: ['pending', 'approved', 'rejected', 'expired', 'revoked', 'conflicted', 'applied', 'failed'] }).notNull().default('pending'),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+  expiresAt: integer('expires_at', { mode: 'timestamp' }).notNull(),
+  approvalDigest: text('approval_digest'),
+  approvedBy: integer('approved_by'),
+  approvedAt: integer('approved_at', { mode: 'timestamp' }),
+  decisionReason: text('decision_reason'),
+  appliedAt: integer('applied_at', { mode: 'timestamp' }),
+  applicationId: text('application_id'),
+  failureReason: text('failure_reason'),
+  expirationActorUserId: integer('expiration_actor_user_id'),
+  expirationApiKeyId: integer('expiration_api_key_id'),
+  expirationRequestId: text('expiration_request_id'),
+}, table => ({
+  statusIdx: index('idx_theme_proposals_status').on(table.status, table.createdAt),
+  themeIdx: index('idx_theme_proposals_theme').on(table.themeId, table.createdAt),
+  supersedesIdx: index('idx_theme_proposals_supersedes').on(table.supersedesId),
+}))
+
+export const themeProposalDecisions = sqliteTable('theme_proposal_decisions', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  proposalId: integer('proposal_id').notNull(),
+  digest: text('digest').notNull(),
+  decision: text('decision', { enum: ['approved', 'rejected', 'revoked'] }).notNull(),
+  decidedBy: integer('decided_by').notNull(),
+  decidedAt: integer('decided_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+  expiresAt: integer('expires_at', { mode: 'timestamp' }),
+  reason: text('reason'),
+}, table => ({ proposalIdx: index('idx_theme_proposal_decisions_proposal').on(table.proposalId, table.id) }))
+
+export const themeProposalAudit = sqliteTable('theme_proposal_audit', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  proposalId: integer('proposal_id'),
+  action: text('action').notNull(),
+  outcome: text('outcome').notNull(),
+  digest: text('digest'),
+  actorUserId: integer('actor_user_id'),
+  apiKeyId: integer('api_key_id'),
+  requestId: text('request_id'),
+  applicationId: text('application_id'),
+  reason: text('reason'),
+  occurredAt: integer('occurred_at', { mode: 'timestamp' }).notNull().default(sql`(unixepoch())`),
+}, table => ({ proposalIdx: index('idx_theme_proposal_audit_proposal').on(table.proposalId, table.id) }))
+
 export const apiKeys = sqliteTable('api_keys', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   userId: integer('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
