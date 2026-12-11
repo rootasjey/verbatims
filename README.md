@@ -15,6 +15,12 @@ Verbatims is a multilingual quote library for readers, researchers and curious m
 
 Quotes connect to authors, references and tags, so you can follow a line back to its context. The API also provides programmatic access to quotes and related catalogue data.
 
+### Agent quote proposals
+
+Agents can submit a new quote for human review through `POST /api/v1/quote-proposals` using the dedicated `propose:quotes` API key permission. The request uses the quote creation fields (`name`, `language`, `attributions`, `sources`, and optional `tags`) plus `sources[].locator_status` (`located`, `unknown`, or `not_applicable`). A non-applicable locator requires a `locator_reason`; located sources require both locator fields. Mark translated witnesses with `source_role: original` and `source_role: translation`; both are required when a translation is indicated. Proposals can reference existing authors and works only, and the server stores their attribution and source verification as unverified.
+
+Moderators review proposals through `GET /api/admin/quote-proposals` and record approval or rejection with `POST /api/admin/quote-proposals/{id}/decision`. Approval requires explicit confirmation of the witness, exact text, context, attribution, and translation review; it is valid for 72 hours and does not publish the quote. A separate API principal with `apply:quote-proposals` can apply an approved proposal through `POST /api/v1/quote-proposals/{id}/apply`; this creates an audited `pending` quote. A different moderator must then complete editorial publication review.
+
 ## Built with
 
 | Area | Technology |

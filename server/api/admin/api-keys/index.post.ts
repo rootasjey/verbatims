@@ -1,15 +1,22 @@
 import { db, schema } from 'hub:db'
+import { eq } from 'drizzle-orm'
 import { generateApiKey, validateApiKeyPermissions } from '~~/server/utils/api-key'
 
 export default defineEventHandler(async (event) => {
   const { user } = await requireAdmin(event)
 
-  const body = await readBody<{ name: string; tier?: string; permissions?: string[]; readRateLimit?: number; readWindowSec?: number; writeRateLimit?: number; writeWindowSec?: number }>(event)
+  const body = await readBody<{ name: string; user_id?: number; tier?: string; permissions?: string[]; readRateLimit?: number; readWindowSec?: number; writeRateLimit?: number; writeWindowSec?: number }>(event)
   if (!body || typeof body.name !== 'string' || body.name.trim().length === 0) {
     throwServer(400, 'Name is required')
   }
 
   const name = body.name.trim()
+  const ownerId = body.user_id === undefined ? user.id : Number(body.user_id)
+  if (!Number.isSafeInteger(ownerId) || ownerId < 1) throwServer(400, 'Invalid API key owner')
+  const owner = await db.select({ id: schema.users.id, isActive: schema.users.isActive }).from(schema.users)
+    .where(eq(schema.users.id, ownerId)).get()
+  if (!owner) throwServer(404, 'API key owner not found')
+  if (!owner.isActive) throwServer(400, 'API key owner must be an active account')
   const tier = body.tier === 'pro' || body.tier === 'enterprise' ? body.tier : 'free'
   const permissions = body.permissions === undefined
     ? ['read']
@@ -22,7 +29,7 @@ export default defineEventHandler(async (event) => {
   const { plainKey, keyHash, keyPrefix } = generateApiKey()
 
   const result = await db.insert(schema.apiKeys).values({
-    userId: user.id,
+    userId: ownerId,
     name,
     keyHash,
     keyPrefix,

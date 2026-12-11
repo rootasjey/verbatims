@@ -32,6 +32,8 @@ export const API_KEY_PERMISSIONS = [
   'delete:themes',
   'propose:quote-corrections',
   'apply:quote-corrections',
+  'propose:quotes',
+  'apply:quote-proposals',
   '*',
 ] as const
 

@@ -666,11 +666,11 @@ const debouncedLoadCommandSuggestions = useDebounceFn(async (command: FilterComm
   filterSuggestionMessage.value = String($t('filter_suggestions_loading'))
   try {
     if (command.kind === 'author') {
-      const response = await $fetch('/api/authors/search', { params: { q: command.prefix, limit: 8 } })
+      const response = await $fetch('/api/authors/search', { query: { q: command.prefix, limit: 8 } })
       if (requestSequence !== suggestionRequestSequence) return
       authorSuggestions.value = (response.data || []).map(author => ({ label: author.name, value: author.id, detail: author.job || undefined, kind: 'author', imageUrl: author.image_url || undefined }))
     } else {
-      const response = await $fetch<ApiResponse<QuoteReference[]>, '/api/references/search'>('/api/references/search', { params: { q: command.prefix, limit: 8 } })
+      const response = await $fetch<ApiResponse<QuoteReference[]>, '/api/references/search'>('/api/references/search', { query: { q: command.prefix, limit: 8 } })
       if (requestSequence !== suggestionRequestSequence) return
       referenceSuggestions.value = (response.data || []).map((reference) => {
         // Legacy rows may store import timestamps instead of a publication date.
@@ -985,7 +985,7 @@ const randomReferences = ref<any[]>([])
 
 async function fetchRandomAuthors(n = 4) {
   try {
-    const res = await $fetch('/api/authors/random', { params: { count: n } })
+    const res = await $fetch('/api/authors/random', { query: { count: n } })
     randomAuthors.value = res.authors || []
   } catch (e) {
     randomAuthors.value = []
@@ -994,7 +994,7 @@ async function fetchRandomAuthors(n = 4) {
 
 async function fetchRandomReferences(n = 4) {
   try {
-    const res = await $fetch('/api/references/random', { params: { count: n } })
+    const res = await $fetch('/api/references/random', { query: { count: n } })
     randomReferences.value = res.references || []
   } catch (e) {
     randomReferences.value = []

@@ -862,6 +862,44 @@ export const quoteCorrectionApplyAttempts = sqliteTable('quote_correction_apply_
   occurredAt: integer('occurred_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
 }, table => ({ proposalIdx: index('idx_quote_correction_attempts_proposal').on(table.proposalId) }))
 
+export const quoteProposals = sqliteTable('quote_proposals', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  chainId: text('chain_id').notNull(),
+  version: integer('version').notNull(),
+  previousProposalId: integer('previous_proposal_id'),
+  payload: text('payload').notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  proposedBy: integer('proposed_by').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  appliedAt: integer('applied_at', { mode: 'timestamp' }),
+  appliedQuoteId: integer('applied_quote_id'),
+  appliedDecisionId: integer('applied_decision_id'),
+  appliedBy: integer('applied_by'),
+  applicationId: text('application_id'),
+}, table => ({ chainVersionIdx: index('idx_quote_proposals_chain_version').on(table.chainId, table.version) }))
+
+export const quoteProposalDecisions = sqliteTable('quote_proposal_decisions', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  proposalId: integer('proposal_id').notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  decision: text('decision', { enum: ['approved', 'rejected'] }).notNull(),
+  decidedBy: integer('decided_by').notNull(),
+  decidedAt: integer('decided_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
+  expiresAt: integer('expires_at', { mode: 'timestamp' }),
+  reason: text('reason'),
+  reviewChecks: text('review_checks'),
+}, table => ({ proposalIdx: index('idx_quote_proposal_decisions_proposal').on(table.proposalId) }))
+
+export const quoteProposalPublicationReviews = sqliteTable('quote_proposal_publication_reviews', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  proposalId: integer('proposal_id').notNull(),
+  quoteId: integer('quote_id').notNull(),
+  fingerprint: text('fingerprint').notNull(),
+  reviewedBy: integer('reviewed_by').notNull(),
+  reviewChecks: text('review_checks').notNull(),
+  reviewedAt: integer('reviewed_at', { mode: 'timestamp' }).notNull().default(sql`CURRENT_TIMESTAMP`),
+}, table => ({ quoteIdx: index('idx_quote_proposal_publication_reviews_quote').on(table.quoteId) }))
+
 export const themeEnrichmentJobs = sqliteTable('theme_enrichment_jobs', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   themeId: integer('theme_id').notNull().references(() => themes.id, { onDelete: 'cascade' }),

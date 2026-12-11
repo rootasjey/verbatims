@@ -159,6 +159,15 @@ describe('requireApiPermission', () => {
     ])
   })
 
+  it('accepts dedicated quote proposal permissions without quote write access', async () => {
+    const { validateApiKeyPermissions, requireApiPermission } = await import('../api-key')
+    const permissions = validateApiKeyPermissions(['propose:quotes', 'apply:quote-proposals'])
+    expect(permissions).toEqual(['propose:quotes', 'apply:quote-proposals'])
+    const key = { id: 1, userId: 1, name: '', keyPrefix: '', permissions, readRateLimit: 100, readWindowSec: 60, writeRateLimit: 100, writeWindowSec: 60, isActive: true, userRole: 'user', userName: 'Agent' }
+    expect(() => requireApiPermission(key, 'propose:quotes')).not.toThrow()
+    expect(() => requireApiPermission(key, 'write:quotes')).toThrow()
+  })
+
   it('throws 403 when permission is missing', async () => {
     const { requireApiPermission } = await import('../api-key')
     const apiKey = {
