@@ -87,7 +87,7 @@ const submit = async () => {
   submitting.value = true
   try {
     const updateUserPath = `/api/admin/users/${user.value.id}/update` as '/api/admin/users/:id/update'
-    await $fetch<any, '/api/admin/users/:id/update'>(updateUserPath, { method: 'POST', body: form.value })
+    await $fetch(updateUserPath, { method: 'POST', body: form.value })
     useToast().toast({ toast: 'soft-success', title: String($t('components.dialogs.toast_updated')), description: `${user.value.name} updated.` })
     emit('user-updated')
     isOpen.value = false
