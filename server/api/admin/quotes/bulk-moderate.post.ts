@@ -3,6 +3,7 @@ import { sql, eq, and, inArray } from 'drizzle-orm'
 import { autoTagQuoteById } from '~~/server/utils/tagging'
 import { logActivity } from '~~/server/utils/activity-log'
 import { runWebEditorialAuditedBatch } from '~~/server/utils/api-editorial-audit'
+import { assertQuoteProposalModeratorSeparation, assertQuoteProposalPublicationReady, buildQuoteProposalPublicationReview } from '~~/server/utils/quote-proposal-moderation'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -57,9 +58,18 @@ export default defineEventHandler(async (event) => {
     
     // Perform bulk update
     const newStatus = body.action === 'approve' ? 'approved' : 'rejected'
-    
-    await runWebEditorialAuditedBatch(event, user.id, quoteIds.map(quoteId =>
-      db.update(schema.quotes)
+    const statements = []
+    for (const quoteId of quoteIds) {
+      let proposalReview = null
+      if (body.action === 'approve') {
+        proposalReview = await buildQuoteProposalPublicationReview(quoteId, user.id, body.review_checks)
+        if (proposalReview) {
+          await assertQuoteProposalModeratorSeparation(quoteId, user.id)
+          await assertQuoteProposalPublicationReady(quoteId)
+          statements.push(db.insert(schema.quoteProposalPublicationReviews).values(proposalReview))
+        }
+      }
+      statements.push(db.update(schema.quotes)
         .set({
           status: newStatus,
           moderatorId: user.id,
@@ -67,12 +77,13 @@ export default defineEventHandler(async (event) => {
           rejectionReason: body.action === 'reject' ? body.rejection_reason.trim() : null,
           updatedAt: new Date()
         })
-        .where(eq(schema.quotes.id, quoteId))
-    ))
+        .where(eq(schema.quotes.id, quoteId)))
+    }
+    await runWebEditorialAuditedBatch(event, user.id, statements)
 
     for (const quoteId of quoteIds) {
       const quoteName = existingQuotes.find(q => q.id === quoteId)?.name || ''
-      await logActivity(event, { type: 'quote_moderated', userId: user.id, targetId: quoteId, targetType: 'quote', metadata: { new_status: newStatus, previous_status: 'pending', action: body.action, rejection_reason: body.rejection_reason ?? null, bulk: true, name: quoteName } })
+      await logActivity(event, { type: 'quote_moderated', userId: user.id, targetId: quoteId, targetType: 'quote', metadata: { new_status: newStatus, previous_status: 'pending', action: body.action, rejection_reason: body.rejection_reason ?? null, review_checks: body.review_checks ?? null, bulk: true, name: quoteName } })
     }
 
     let autoTaggedQuotes = 0

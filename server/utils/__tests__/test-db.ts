@@ -41,9 +41,9 @@ export async function createTestDbWithThemeProposalMigration(): Promise<TestDb> 
     .filter(line => !line.startsWith('--') && !line.startsWith('-->'))
     .join('\n')
   await client.executeMultiple(baseline)
-  await client.executeMultiple(readFileSync(resolve(__dirname, '../../db/migrations/sqlite/0070_theme_proposal_workflow.sql'), 'utf-8'))
-  await client.executeMultiple(readFileSync(resolve(__dirname, '../../db/migrations/sqlite/0071_allow_independent_theme_proposals.sql'), 'utf-8'))
-  await client.executeMultiple(readFileSync(resolve(__dirname, '../../db/migrations/sqlite/0072_atomic_theme_proposal_expiration_audit.sql'), 'utf-8'))
+  await client.executeMultiple(readFileSync(resolve(__dirname, '../../db/migrations/sqlite/0071_theme_proposal_workflow.sql'), 'utf-8'))
+  await client.executeMultiple(readFileSync(resolve(__dirname, '../../db/migrations/sqlite/0072_allow_independent_theme_proposals.sql'), 'utf-8'))
+  await client.executeMultiple(readFileSync(resolve(__dirname, '../../db/migrations/sqlite/0073_atomic_theme_proposal_expiration_audit.sql'), 'utf-8'))
 
   return { db: drizzle(client), schema, client }
 }

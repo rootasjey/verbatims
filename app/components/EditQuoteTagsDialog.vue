@@ -291,7 +291,7 @@ const loadInitialSuggestions = async () => {
   }
 
   try {
-    const res: any = await $fetch<any, '/api/tags/suggest'>('/api/tags/suggest', {
+    const res: any = await $fetch('/api/tags/suggest', {
       method: 'POST',
       body: {
         quoteText: props.quoteText || '',
@@ -492,7 +492,7 @@ const createAndAddTag = async () => {
   error.value = ''
   try {
     const quoteTagsPath = `/api/quotes/${props.quoteId}/tags` as '/api/quotes/:id/tags'
-    const res: any = await $fetch<any, '/api/quotes/:id/tags'>(quoteTagsPath, {
+    const res: any = await $fetch(quoteTagsPath, {
       method: 'POST',
       body: { name, color: defaultColor }
     })

@@ -106,5 +106,13 @@
   "dropdown_deactivate": "Désactiver",
   "dropdown_activate": "Activer",
   "dropdown_edit": "Modifier",
-  "dropdown_delete": "Supprimer"
+  "dropdown_delete": "Supprimer",
+  "label_owner": "Identité de la clé API",
+  "owner_help": "La clé utilise les permissions de ce compte. Choisissez un compte dédié à l’automatisation.",
+  "perm_propose_quotes": "Proposer des citations",
+  "perm_apply_quote_proposals": "Appliquer les propositions approuvées",
+  "permissions_row_quote_proposals": "Propositions de citations",
+  "permissions_group_quote_proposals": "Flux de propositions des agents",
+  "permissions_column_propose": "Proposer",
+  "permissions_column_apply": "Appliquer"
 }

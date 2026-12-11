@@ -1,5 +1,5 @@
 import { db, schema } from 'hub:db'
-import { eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { updateV1QuoteSchema } from '../../../validation/schemas'
 import { logActivity } from '~~/server/utils/activity-log'
 import { getQuoteProvenance } from '~~/server/utils/quote-provenance'
@@ -53,6 +53,11 @@ export default defineEventHandler(async (event) => {
 
   const existingQuote = await db.select().from(schema.quotes).where(eq(schema.quotes.id, quoteId)).get()
   if (!existingQuote) throwServer(404, 'Quote not found')
+  if (existingQuote.status === 'pending' && (body.name !== undefined || body.language !== undefined)) {
+    const appliedProposal = await db.select({ id: schema.quoteProposals.id }).from(schema.quoteProposals)
+      .where(and(eq(schema.quoteProposals.appliedQuoteId, quoteId), sql`${schema.quoteProposals.appliedAt} IS NOT NULL`)).get()
+    if (appliedProposal) throwServer(409, 'Quote text and language are locked until its final publication review')
+  }
 
   const isMod = api.userRole === 'admin' || api.userRole === 'moderator'
   if (body.language !== undefined && !isMod) {

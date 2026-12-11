@@ -109,6 +109,11 @@ export default defineNuxtConfig({
     }
   },
 
+  experimental: {
+    // Use Nuxt's compiled route tree instead of Nitro's route-union matcher.
+    routeTypedFetch: true,
+  },
+
   hub: {
     blob: true,
     cache: true,
