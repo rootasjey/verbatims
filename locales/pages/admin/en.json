@@ -9,6 +9,7 @@
   "section_editorial": "Editorial workspace",
   "editorial_description": "Curate the themes and source material that shape discovery.",
   "action_manage_themes": "Curate themes",
+  "action_review_theme_proposals": "Review theme proposals",
   "load_error": "The overview could not be loaded.",
   "retry": "Try again",
   "stat_total_quotes": "Total Quotes",

@@ -9,6 +9,7 @@
   "section_editorial": "Espace éditorial",
   "editorial_description": "Organisez les thèmes et les sources qui façonnent la découverte.",
   "action_manage_themes": "Gérer les thèmes",
+  "action_review_theme_proposals": "Examiner les propositions de thèmes",
   "load_error": "Impossible de charger cet aperçu.",
   "retry": "Réessayer",
   "stat_total_quotes": "Citations totales",
